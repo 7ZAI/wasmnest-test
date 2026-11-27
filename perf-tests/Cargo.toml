@@ -1,5 +1,6 @@
 [package]
 name = "wasmnest-perf-tests"
+
 # 性能测试工程：平台桥接（迁移自平台仓 wasm_bridge_bench）+ 真实应用。
 # 与 cross-end-tests 平级、独立 workspace：release 测量与正确性测试的构建集分开。
 version = "0.0.1"
@@ -22,8 +23,10 @@ path = "src/bin/perf-harness.rs"
 # 平台宿主（生产同形装配面）。能力 crate 经 sibling 路径进图，保证与平台仓
 # 构建同源、依赖图中只有一份（类型同一性）。
 wasmnest-desktop-lib = { package = "wasmnest-desktop-runtime", path = "../../wasmnest/wasmnest-desktop/src-tauri" }
+
 # 无头运行时装配面（真实 app 的 instantiate/activate 细粒度测点用）
 wasmnest-wasm-core = { path = "../../wasmnest-lib/wasmnest-wasm-core", default-features = false, features = ["test-support"] }
+
 # ABI 形态常量（patch 指回工作树 SDK，见文末 [patch.crates-io]）
 wasmnest-plugin-api = "0.0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-util"] }
@@ -33,6 +36,7 @@ anyhow = "1"
 futures-util = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
 # 系统事实与进程 RSS（与平台同版本，避免解析出两份）
 sysinfo = "0.33"
 sha2 = "0.10"
