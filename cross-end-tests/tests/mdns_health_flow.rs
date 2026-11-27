@@ -17,40 +17,25 @@
 //! 既不广播（票面观察到的现象），`/api/health` 还会报默认端口 8765 而不是真实端口。
 //! 本文件因此走 supervisor 同款启动，断言的是生产真实发生的那三件事。
 //!
-//! ## 环境要求：同机不得有第二个 WasmNest 桌面实例在跑
+//! ## 同机多实例：广播实例名已带进程唯一后缀
 //!
-//! 本场景用 mDNS 做「发现」，而 mDNS 的**实例名** = `WasmNest-<device_name>`，
-//! `device_name` 取系统信息端口（宿主壳代理 = 机器名）。同机跑着**真桌面端**
-//! （`pnpm run tauri:dev` 常态）时，它广播的实例名与本 rig **逐字相同**：
+//! 本场景用 mDNS 做「发现」。广播实例名 = `WasmNest-<device_name>-<instance_id>`，
+//! `device_name` 取系统信息端口（宿主壳代理 = 机器名），`instance_id` 是
+//! `wasmnest_server_core::supervisor::mdns_instance_id()` 给出的进程唯一后缀。
 //!
-//! 1. 两个应答者抢同一实例名 → RFC 6762 冲突处理把**后到的一方改名**
-//!    （rig 侧实测被改成 `WasmNest-<host> (2)._wasmnest._tcp.local.`）；
-//! 2. 移动端发现缓存按 `instance_name` 建 `HashMap`（`MdnsDiscovery::services`），
-//!    同名记录**互相覆盖**——先到先得，后到覆盖先到；
-//! 3. 两个记录的 TXT 逐字相同（`device_name` / `platform` / `version` 全一致，
-//!    改名只改实例名不改 TXT），故**按 TXT 挑不出哪条是 rig 自己的**。
+//! 历史问题：旧版实例名只有 `WasmNest-<device_name>`，同机跑着真桌面端时与 rig
+//! 逐字相同 → 两个应答者抢同一实例名，RFC 6762 把后到者改名；移动端发现缓存
+//! 按 `instance_name` 建 `HashMap`，同名记录互相覆盖，TXT 又完全一致，导致
+//! 「有时候扫不到对方」（实测同机复跑一次红一次绿）。
 //!
-//! 后果：本场景在共享主机上**竞态 flaky**（实测同机复跑：一次红、一次绿）——
-//! 绿的那次是 rig 的记录先落进缓存、红的那次是真桌面端的记录覆盖了它。
-//! 这不是协议缺陷：rig 自己的广播记录本身完全正确
-//! （实测 `port=<rig 端口> / platform=desktop / device_name=WasmNest-<host> / version=<应用版本>`）。
+//! 根治：实例名追加进程唯一后缀后，同机多实例各自广播不同实例名，不再触发
+//! 冲突改名与缓存覆盖；TXT 的 `device_name` 仍是稳定机器名，用户看到的名字不变。
+//! 本测试按**精确实例名**（而非 TXT）选取 rig 自己的记录——若只按 TXT 选，
+//! 同机两条同名记录仍会让端口断言退化为随机挑选。
 //!
-//! **判定口径**：本场景要求**同机无其它 WasmNest 桌面实例在跑**
-//! （CI / 干净开发机满足；共享开发机请先关掉桌面端，或用网络命名空间隔离——
-//! 隔离后组播不跨命名空间，真桌面端的广播看不见，rig 自发自收）：
-//!
-//! ```bash
-//! cargo test --test mdns_health_flow --no-run      # 取已构建的测试二进制路径
-//! unshare -rn bash -c \
-//!   'ip link set lo up; ip link set lo multicast on; ./target/debug/deps/mdns_health_flow-<hash>'
-//! ```
-//!
-//! （实测：同一二进制在隔离命名空间下稳定通过。）
-//!
-//! ⚠ **不得**为了「在共享主机上稳定绿」而放宽本文件的断言
-//! （例如把记录选择判据从 TXT 换成 rig 端口）——那会让端口断言退化为
-//! 选择条件、失去钉住力。共享主机的正解是**隔离环境**（上条命令），
-//! 不是改断言。
+//! ⚠ **不得**为了「在共享主机上稳定绿」而把记录选择判据改成 rig 端口——
+//! 那会让端口断言退化为选择条件、失去钉住力。选择判据必须是实例名里的进程
+//! 唯一后缀（真实身份），端口断言才保持独立有效。
 
 //! ## 行为契约（unit-test-discipline G1：每条有来源）
 //!
@@ -101,7 +86,7 @@ async fn mobile_discovers_desktop_over_mdns_and_probes_health() {
     let outcome = std::panic::AssertUnwindSafe(scenario(port, &discovery))
         .catch_unwind()
         .await;
-    discovery.stop().await;
+    let _ = discovery.stop().await;
     desktop_ctx::stop_server_via_supervisor().await;
     mobile_ctx::clear_identity();
     if let Err(payload) = outcome {
@@ -113,9 +98,16 @@ async fn mobile_discovers_desktop_over_mdns_and_probes_health() {
 async fn scenario(port: u16, discovery: &MdnsDiscovery) {
     mobile_ctx::set_target(port).await;
 
-    // 广播里的服务名 / 版本按 supervisor 的同一份规则算出（`WasmNest-<device>`）
+    // 广播里的实例名 / 版本按 supervisor 的同一份规则算出
+    // （`WasmNest-<device>-<instance_id>`，显示名 TXT 仍是 `WasmNest-<device>`）
     let info = desktop_ctx::system_info();
-    let service_name = format!("WasmNest-{}", info.device_name);
+    let display_name = format!("WasmNest-{}", info.device_name);
+    let expected_instance = format!(
+        "{}-{}.{}",
+        display_name,
+        wasmnest_server_core::supervisor::mdns_instance_id(),
+        wasmnest_discovery_engine::types::SERVICE_TYPE
+    );
     let expected_version = desktop_ctx::advertised_app_version();
 
     // ==================== M-001 移动端浏览 ====================
@@ -126,21 +118,24 @@ async fn scenario(port: u16, discovery: &MdnsDiscovery) {
     let deadline = std::time::Instant::now() + mobile_ctx::WAIT_TIMEOUT;
     let found = loop {
         let services = discovery.get_services().await;
-        if !services.is_empty() {
+        // 等同机其它桌面实例的记录先到：只认自己那个实例名，避免提前跳出后选不到
+        if services.iter().any(|s| s.instance_name == expected_instance) {
             break services;
         }
         if std::time::Instant::now() >= deadline {
             panic!(
-                "M-001 桌面已广播 {service_name}，移动端 15s 内未发现（若本机/容器无组播则此环境\
+                "M-001 桌面已广播 {expected_instance}，移动端 15s 内未发现（若本机/容器无组播则此环境\
                  无法验证，见交付说明）；发现列表={services:#?}"
             );
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
+    // 按精确实例名选取 rig 自己的广播：同机若有第二个桌面实例，其显示名 TXT 相同，
+    // 只有进程唯一后缀能区分；仍按端口选会让端口断言失去钉住力。
     let desktop = found
         .iter()
-        .find(|s| s.device_name == service_name || s.instance_name.contains(&service_name))
-        .unwrap_or_else(|| panic!("M-001 发现列表应含桌面服务 {service_name}，实际={found:#?}"));
+        .find(|s| s.instance_name == expected_instance)
+        .unwrap_or_else(|| panic!("M-001 发现列表应含桌面服务 {expected_instance}，实际={found:#?}"));
 
     assert_eq!(
         desktop.port, port,
@@ -151,8 +146,8 @@ async fn scenario(port: u16, discovery: &MdnsDiscovery) {
         "M-001 platform TXT 应为 desktop（移动端据此区分桌面/移动端广播）"
     );
     assert_eq!(
-        desktop.device_name, service_name,
-        "M-001 device_name TXT 应是广播里的服务名（列表展示名）"
+        desktop.device_name, display_name,
+        "M-001 device_name TXT 应是稳定的机器名（列表展示名，不带进程后缀）"
     );
     assert!(
         !desktop.address.is_empty(),
