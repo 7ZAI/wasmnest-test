@@ -17,6 +17,10 @@
 //!
 //! spec §6-7 顾虑的「rotate-key 需宿主命令面接线」在本场景不成立：轮换触发面是
 //! 插件互调 `auth-grant`（插件.json 已声明该 api），无头装配直接驱动即可。
+//!
+//! **两进程版承接**（2026-11-29）：`two_proc_jwt_rotate.rs`——轮换 api 真源已随认证
+//! 归属迁移到 `com.wasmnest.auth-center.auth-grant`（本文件仍指向 bedcode 的旧写法
+//! 已过时），S-005 的 WS 链路在两进程 rig 以移动生产实现运行。
 
 mod common;
 

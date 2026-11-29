@@ -19,6 +19,11 @@
 //! | C-006 | 不存在的会话：input/stop 严格 `1002`；remove **幂等** `code=0` 且无副作用 | 反例 + 不对称 |
 //! | C-003 | `stop-session` → 轮询到终态 `stopped`（pty:exit 收尾） | 正例 |
 //! | C-004 | `remove-session` → 列表不再含该会话 | 正例 |
+//!
+//! **两进程版承接**（2026-11-29）：业务契约 C-001..C-007 由 `two_proc_session_http.rs`
+//! 以移动真实代理面驱动承接（C-005..C-007 对应 SH-001/005..007）；本文件原设想的
+//! 「移动插件 bedcode.* 命令驱动」受移动 host-http 无头 fail-closed 结构性边界 +
+//! spec §5.1 待裁决项约束，仍不可运行（口径见承接版头注）。
 
 mod common;
 

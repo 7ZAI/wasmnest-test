@@ -38,6 +38,11 @@ use wasmnest_server_websocket::registry::{ClientSummary, WsSessionRegistry};
 /// 会话登记域、WS 端点编排全在它自己进程内）
 pub const SESSION_PLUGIN_ID: &str = "com.wasmnest.bedcode";
 
+/// 独立认证中心插件 id（fail-closed 场景经 activate/deactivate 观察中心在册态：
+/// 停用即 `auth-center-unregister` 注销注册表条目，重激活再注册——见
+/// `wasmnest-wasm-core/src/host_api/auth_center.rs` 的停用回收接线点）
+pub const AUTH_CENTER_PLUGIN_ID: &str = "com.wasmnest.auth-center";
+
 // ==================== 装配守卫（本进程只含桌面侧模块） ====================
 
 /// 桌面侧独有宿主模块名（与移动侧区分；`fs-desktop` / `process` / `task` /
@@ -219,6 +224,25 @@ pub async fn activate_session_center() {
         .expect("activate com.wasmnest.bedcode (bundled artifact)");
 }
 
+/// 可失败版插件激活（rpc 控制面用：错误走 error 通道，本进程不得 panic）
+async fn try_activate_plugin(plugin_id: &str) -> Result<(), String> {
+    AppContext::global()
+        .plugin_host()
+        .activate_plugin(plugin_id, false)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 可失败版插件停用（同上）。停用级联：WS 端点注销、认证中心注册注销
+/// （`auth-center-unregister`）——fail-closed 场景的「无中心在册」态即由它产生
+async fn try_deactivate_plugin(plugin_id: &str) -> Result<(), String> {
+    AppContext::global()
+        .plugin_host()
+        .deactivate_plugin(plugin_id, false)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// 启动真实 HTTP/WS 服务器（Actix，`start_http_server` 纯函数、不依赖 AppHandle）
 ///
 /// 端口由调用方给定（bin 用 [`pick_free_port`] 自选后 REPORT，测试不猜端口）。
@@ -326,22 +350,37 @@ pub async fn seed_shell_config(name: &str) -> String {
 // 本阶段场景（127.0.0.1 环回）不开启；为 http_proxy 场景（非环回 + 加密）留口。
 
 /// 启动期链路加密装配（headless 版）+ 开启 HTTP 子通道（幂等）
+///
+/// 与 `desktop_ctx.rs::enable_link_crypto_http` 同款（2026-11-04 策略模型：
+/// 主开关 → 应用策略 `preferred`；本函数与其保持同源，改一处必须同步另一处）。
 pub async fn enable_link_crypto_http() {
+    // 身份材料是落盘文件（`load_or_create` 不建父目录，GUI 侧目录由 app_data_dir 保证）
     std::fs::create_dir_all(link_crypto_dir()).expect("create link crypto dir");
     let guard = AppContext::global().db().lock().expect("db lock");
+    // `init_at_startup` 自身对身份失败只 error 日志 + 强制全关（fail-safe），
+    // 因此这里必须核对快照真的开了，否则后续断言会在“全关但无报错”下假绿
     wasmnest_server_core::link_crypto::init_at_startup(link_crypto_dir(), guard.conn());
-    set_link_crypto_enabled(true);
+    wasmnest_server_core::link_crypto::set_app_policy(
+        SESSION_PLUGIN_ID,
+        wasmnest_server_core::link_crypto::EncryptionPolicy::Preferred,
+    )
+    .expect("设置 bedcode 链路加密策略为 preferred");
+    wasmnest_server_core::link_crypto::sync_registration();
     assert!(
         wasmnest_server_core::link_crypto::identity_parts().is_some(),
         "rig 链路加密身份未就绪（建身份失败会被 fail-safe 静默降级为全关）"
     );
 }
 
-/// 运行期开关（与桌面端宿主 `set_traffic_encryption_config` 同款，差别是不落库）
+/// 运行期开关：桌面端链路加密参与意愿（策略属于应用；开 = `preferred`，关 = `off`）
 pub fn set_link_crypto_enabled(enabled: bool) {
-    let mut config = wasmnest_server_core::link_crypto::current_config();
-    config.enabled = enabled;
-    wasmnest_server_core::link_crypto::update_config(config);
+    let policy = if enabled {
+        wasmnest_server_core::link_crypto::EncryptionPolicy::Preferred
+    } else {
+        wasmnest_server_core::link_crypto::EncryptionPolicy::Off
+    };
+    wasmnest_server_core::link_crypto::set_app_policy(SESSION_PLUGIN_ID, policy)
+        .unwrap_or_else(|e| panic!("设置 bedcode 链路加密策略失败: {e}"));
     wasmnest_server_core::link_crypto::sync_registration();
 }
 
@@ -407,9 +446,20 @@ pub fn client_summary_json(c: &ClientSummary) -> Value {
 /// 本进程不得 panic（panic 会带走整台桌面，测试只能拿到超时 + stderr dump）。
 pub async fn rpc_dispatch(method: &str, params: Value) -> Result<Value, String> {
     match method {
-        "activate" => {
-            activate_session_center().await;
-            Ok(Value::Null)
+        "activate" | "deactivate" => {
+            // pluginId 缺省 = 会话插件（既有 two_proc 语义）；fail-closed 场景显式点名
+            // auth-center 观察中心在册态。错误走 error 通道（本进程不得 panic）。
+            let plugin_id = params
+                .get("pluginId")
+                .and_then(Value::as_str)
+                .unwrap_or(SESSION_PLUGIN_ID)
+                .to_string();
+            let outcome = if method == "activate" {
+                try_activate_plugin(&plugin_id).await
+            } else {
+                try_deactivate_plugin(&plugin_id).await
+            };
+            outcome.map(|_| Value::Null)
         }
         "seed-shell-config" => {
             let name = params

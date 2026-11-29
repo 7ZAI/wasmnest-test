@@ -13,6 +13,9 @@
 //! | L-002 | 桌面停用插件 → WS 回收 → 移动链路回落（`subscribed=false`） | 正例 |
 //! | L-003 | 端点注销 → 会话 HTTP 面**显性拒绝**（`code≠0`，不是空列表） | 反例（fail-visible ①） |
 //! | L-004 | 重新激活 → 同一 token 仍有效、可建新会话并重新 live | 正例 |
+//!
+//! **两进程版承接**（2026-11-29）：`two_proc_lifecycle.rs`——停用/激活经 harness rpc
+//! 驱动，HTTP 面改走移动真实代理面，WS 链路承接 L-002/L-004 的跨端观测。
 
 mod common;
 

@@ -21,6 +21,10 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 /// 认证中心 / 会话真源插件 id（与 desktop_ctx / harness 同值）
 pub const SESSION_PLUGIN_ID: &str = "com.wasmnest.bedcode";
 
+/// 独立认证中心插件 id（fail-closed 场景经 activate/deactivate 观察中心在册态；
+/// 与 harness `AUTH_CENTER_PLUGIN_ID` 同值）
+pub const AUTH_CENTER_PLUGIN_ID: &str = "com.wasmnest.auth-center";
+
 /// 单次 rpc 往返预算（桌面进程初始化 + cranelift AOT 编译可达数秒）
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -259,6 +263,16 @@ impl DesktopHarness {
             json!({ "pluginId": plugin_id, "command": command, "args": args }),
         )
         .await
+    }
+
+    /// 激活指定插件（生命周期场景的桌面侧动作；错误走 rpc error 通道）
+    pub async fn activate(&mut self, plugin_id: &str) {
+        self.rpc("activate", json!({ "pluginId": plugin_id })).await;
+    }
+
+    /// 停用指定插件（级联：WS 端点注销 / 认证中心注册注销）
+    pub async fn deactivate(&mut self, plugin_id: &str) {
+        self.rpc("deactivate", json!({ "pluginId": plugin_id })).await;
     }
 
     /// 宿主 → 插件互调（播种插件侧数据的唯一路径；params = api 入参值本身）

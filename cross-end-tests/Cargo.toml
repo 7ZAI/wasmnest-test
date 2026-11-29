@@ -114,6 +114,13 @@ anyhow = "1"
 # 对表——two-proc 模式只能含移动宿主模块（依赖图被破坏 / `desktop`+`two-proc` 混用时显性红）
 wasmnest-host-kit = { path = "../../wasmnest-lib/wasmnest-host-kit" }
 
+# 生物认证正向链路场景（2026-11-29）：测侧自控 p256 密钥材料——桌面验签真源是
+# auth-center WASM 内 p256（SPKI DER base64 公钥 + r||s base64 签名），真实设备的
+# 私钥住 Android Keystore（无头进程之外，README 边界已注明）。与 auth-center 同版本
+# → 依赖图统一为一份 crate。base64 供公钥/签名的标准编码（与 auth-center 同用法）
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+base64 = "0.22"
+
 [features]
 # 两种构建模式（2026-10-15 两进程形态）：
 # - default（`desktop`）：单进程 rig——桌面 lib 在依赖图（common-host 随之开启），
@@ -177,11 +184,35 @@ name = "mdns_health_flow"
 required-features = ["desktop"]
 
 [[test]]
+name = "pairing_revocation_flow"
+required-features = ["desktop"]
+
+[[test]]
+name = "biometric_auth_flow"
+required-features = ["desktop"]
+
+[[test]]
 name = "two_proc_selfcheck"
 required-features = ["two-proc"]
 
 [[test]]
 name = "two_proc_terminal_ws"
+required-features = ["two-proc"]
+
+[[test]]
+name = "two_proc_session_http"
+required-features = ["two-proc"]
+
+[[test]]
+name = "two_proc_fail_closed"
+required-features = ["two-proc"]
+
+[[test]]
+name = "two_proc_lifecycle"
+required-features = ["two-proc"]
+
+[[test]]
+name = "two_proc_jwt_rotate"
 required-features = ["two-proc"]
 
 # ==================== 编译资源（对齐两端，避免 wasmtime/actix 编译期 OOM） ====================
@@ -199,15 +230,10 @@ opt-level = 2
 [profile.test.package.wasmtime]
 debug-assertions = false
 
-# ==================== [patch] 本地 SDK 指回 ====================
-# `default = ["desktop"]` 时本 rig 依赖桌面宿主（`wasmnest-desktop-lib`），后者启用
-# wasm-core 的 `desktop-assembly` feature ⇒ 内核声明的已发布版本桌面 SDK
-# `wasmnest-plugin-api` 进入解析图；patch 指回工作树 SDK（版本必须与 lib 声明一致）。
-# `--no-default-features --features two-proc`（桌面宿主整体出图）下该依赖不在解析图，
-# cargo 会给出「patch 未被使用」warning —— 属预期（不可按 feature 条件化 patch）。
-# 注：此处 `packages/` 是**已发布插件 SDK 的在位路径**（平台仓删的是根 `packages/`
-# submodule 挂载点，能力 crate 已迁 `../wasmnest-lib`；SDK 不属能力 crate、仍在原位）。
-# 全仓仅剩本处与 perf-tests 两处该引用——SDK 若搬迁，两处必须同批改，
-# 否则 desktop 模式在依赖解析期直接红。
-[patch.crates-io]
-wasmnest-plugin-api = { path = "../../wasmnest/wasmnest-desktop/packages/plugin-sdk-desktop/rust" }
+# ==================== [patch] 本地 SDK 指回（已移除，勿按旧文档恢复） ====================
+# 历史上 wasm-core 的 `desktop-assembly` feature 会把已发布 SDK `wasmnest-plugin-api`
+# 拉进解析图，此处以 patch 指回工作树 SDK。2026-11 desktop-assembly 整体迁入桌面宿主
+# （平台仓 src-tauri「Plugin API 依赖已摘除」）后，本 workspace 依赖图零消费该 SDK，
+# patch 恒不生效（cargo 持续报「patch not used」），故整段删除。
+# perf-tests 的 perf-harness 仍直依 SDK（ABI 形态常量），其 patch 受「版本须与
+# wasm-core 声明逐字一致」约束，SDK 搬迁 / 升版时同批核查那一处。

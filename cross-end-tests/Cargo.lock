@@ -1590,7 +1590,9 @@ dependencies = [
  "actix-web",
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "futures-util",
+ "p256",
  "reqwest 0.12.28",
  "serde_json",
  "tauri",
@@ -11906,7 +11908,3 @@ dependencies = [
  "syn 3.0.6",
  "winnow 1.0.4",
 ]
-
-[[patch.unused]]
-name = "wasmnest-plugin-api"
-version = "0.0.2"
