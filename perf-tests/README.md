@@ -7,8 +7,9 @@
 ```text
 perf-harness
 ├─ bridge 模块   宿主 ↔ wasm 插件的桥接原语（迁移自平台仓 wasm_bridge_bench）
-├─ boundary 模块 宿主规模（N 个应用同时常驻、加压到容量边界）与宿主 → 前端注册表投影边界
-└─ apps 模块     四个随包业务应用的真实命令链路（ai-chatbox / agent-hub / BedCode / file-transfer）
+├─ boundary 模块 宿主规模（N 个应用同时常驻、加压到容量边界、持续负载流畅度）与宿主 → 前端注册表投影边界
+├─ apps 模块     四个随包业务应用的真实命令链路（ai-chatbox / agent-hub / BedCode / file-transfer）
+└─ wasm_async 模块 wasmtime 异步机制探针（调用形态 / 并发语义 / 抢占，见 docs/wasmtime-async.md）
 ```
 
 ## 前置条件
@@ -36,6 +37,7 @@ cargo run --release --bin perf-harness -- --module apps --full
 cargo run --release --bin perf-harness -- --module boundary --full
 cargo run --release --bin perf-harness -- --module bridge --group E
 cargo run --release --bin perf-harness -- --group K --iters 10
+cargo run --release --bin perf-harness -- --module async --full
 
 # 只量「最多同时跑多少个」（加压到边界，可调上限 / RSS 门限）
 cargo run --release --bin perf-harness -- --group S4 --max-apps 512 --rss-ceiling-mib 2048
@@ -52,7 +54,7 @@ cargo run --release --bin perf-harness -- --full --compare baseline.json
 
 | 参数 | 含义 |
 | --- | --- |
-| `--module bridge\|boundary\|apps\|all` | 模块选择（默认 all；services / crossend 为第二批） |
+| `--module bridge\|boundary\|apps\|async\|all` | 模块选择（默认 all；services / crossend 为第二批） |
 | `--full` | 全量场景；默认只跑冒烟子集 |
 | `--group <G>` | 单字母分组或 id 子串过滤；**精确点名**（如 `--group S4`）时冒烟模式也会跑该非冒烟场景 |
 | `--max-apps <N>` | S4 加压探针的上限（默认 256；达到即记「未触底」） |
@@ -100,23 +102,27 @@ M 组只在 `--full` 下运行。M2 的容量 64 来自 `owner.rs::OWNER_QUEUE_C
 | S | S1 | 同一 wasm 组件摆成 N 个属主，逐个真激活（4 / 8 / 16 / 32）：每档激活总耗时、平均单应用耗时、常驻 RSS、逐实例命令；32 是容量探针，16 是交付门禁支撑数 |
 | S | S2 | N 个已激活实例并发命令扇出（N 条同时下发，看总耗时 / 单命令长尾 / 失败数） |
 | S | S3 | N 个实例顺序停用：总耗时、停用后 RSS、回收量、是否仍有 activated 实例 |
-| S | S4 | **加压探针**：4 起翻倍加压到某一档不可用（装配 / 激活失败、RSS 超上限、单命令延迟超响应上限），再二分收敛到相邻整数；输出最大可用数、首个不可用档与边界归因 |
+| S | S4 | **加压探针**：4 起翻倍加压到某一档不可用（装配 / 激活失败、RSS 超上限、单命令延迟超响应上限、并发回执 p95 超流畅上限），再二分收敛到相邻整数；输出最大可用数、首个不可用档与边界归因 |
+| S | S5 | **持续负载流畅度**：16 个应用常驻、连续 2 s 波次连发命令（`--iters` = 窗口数）：吞吐、单命令长尾、最差波次（卡顿红线）、负载期间 RSS 漂移 |
 | F | F1 | `plugin_list_loaded` 的同源清单（`list_plugins`）在 4 / 16 / 64 / 256 个插件下的取数耗时与 JSON 体积（Tauri IPC 前的数据面） |
 
-S1/S2/S3/S4 的 N 个实例使用 bench 夹具（同一组件多属主），F1 使用 frontend 形态清单
+S1/S2/S3/S4/S5 的 N 个实例使用 bench 夹具（同一组件多属主），F1 使用 frontend 形态清单
 （无 wasm 实例）；两者都走生产同形装配，把「运行时实例」与「清单体积」两个
 变量隔开。真实前端渲染 / 多任务预览不在无头进程里测，见「边界」。
 
 S1 是固定档曲线（4/8/16/32，回答「支撑数够不够」）；S4 回答「最多能到多少」：
 每档在**独立子进程**（`--capacity-probe <N>`）里从零装配 N 个实例、全量激活、
-逐实例 `bench.ping`，然后把 RSS / 激活耗时 / 回执写成标记行回给父进程。子进程
-不是洁癖：`init_message_bus` 把 `Arc<PluginHost>` 装进 message bus 的 dispatcher，
-host ↔ bus 成环，进程内停用后的实例不会释放，连续装配多档会让 RSS 逐档叠加、
-容量判定偏小（见 `docs/adr/0003-capacity-probe-to-the-boundary.md`）。
-判定顺序为 装配 → 激活 → 回执 → RSS → 单命令中位数，首个不可用档的实测原因就是
-边界归因（`assemble-failed` / `activation-failed` / `ping-failed` / `rss-ceiling` /
-`latency` / `probe-crashed`）；到上限仍全绿则记 `probe-limit`。二分依赖「档位越大
-越差」（RSS 与激活成本单调），每档实测都进报告，不只留结论。
+逐实例 `bench.ping`、再全量并发 ping 一轮，然后把 RSS / 激活耗时 / 回执写成标记行
+回给父进程。子进程不是洁癖：`init_message_bus` 把 `Arc<PluginHost>` 装进
+message bus 的 dispatcher，host ↔ bus 成环，进程内停用后的实例不会释放，连续
+装配多档会让 RSS 逐档叠加、容量判定偏小（见 `docs/adr/0003-capacity-probe-to-the-boundary.md`）。
+判定顺序为 装配 → 激活 → 回执 → RSS → 单命令中位数 → 并发回执 p95，首个不可用档
+的实测原因就是边界归因（`assemble-failed` / `activation-failed` / `ping-failed` /
+`rss-ceiling` / `latency` / `fanout-latency` / `probe-crashed`）；到上限仍全绿则记
+`probe-limit`。并发回执 p95 是「流畅」的判定面：空载串行 ping 只证明命令面活着，
+N 路同时下发时的长尾才是卡顿的用户语义。二分依赖「档位越大越差」（RSS 与激活
+成本单调），每档实测都进报告，不只留结论。S5 与 S4 互补：S4 的并发回执是瞬时
+口径，S5 把负载连续压住看时间维度（吞吐塌陷 / 长尾 / 最差波次 / RSS 漂移）。
 
 ### apps（真实随包应用）
 
@@ -129,8 +135,26 @@ host ↔ bus 成环，进程内停用后的实例不会释放，连续装配多�
 | L | L1–L5 | file-transfer：设置、设备快照写读（64 / 512 条）、任务与历史列表 |
 | R | R1 | 四应用常驻后的当前 RSS / 峰值 RSS（最后执行，必须最后）；逐应用激活增量 `R1.rss-delta.<app>` 与按可用内存估算的真实应用容量 `R1.real-app-estimate`（估算，非实测上限） |
 
-冒烟子集：`A1 D2 S1 F1 H1 I1 J1 K1 L1 R1`（S2/S3/S4 只在 `--full` 下跑；
-S4 也可用 `--group S4` 精确点名单跑）。
+冒烟子集：`A1 D2 S1 F1 H1 I1 J1 K1 L1 R1`（S2/S3/S4/S5 与 X 组只在 `--full` 下跑；
+S4 / S5 / X 场景也可用 `--group S4` 式精确点名单跑）。
+
+### wasm_async（wasmtime 异步机制探针，full）
+
+绕过 `PluginHost`，直接在 wasmtime 48 引擎原语上实证异步语义；机制解读见
+[`docs/wasmtime-async.md`](docs/wasmtime-async.md)。WAT 内联夹具，无编译产物。
+
+| 场景 | 覆盖 | 判定 |
+| --- | --- | --- |
+| X1 | 同一 core 模块 `call`（sync）vs `call_async` 往返对照 | async / sync 开销比 < 10× |
+| X2 | N 个 Store 各自 tokio 任务并发 `call_async`（CPU spin），1/2/4/8 扩展曲线 | 8 Store 加速比 ≥ 2×（真并行） |
+| X3 | 16 个 Store 并发调用 async 宿主导入（sleep 150 ms） | 等效并发度 ≥ 4×（挂起生效则 ≈ 16） |
+| X4 | 纯 CPU guest 无让出点：epoch 协作时间片（4 任务交错）+ fuel 硬顶快速 trap | 完成时间差 < 单次耗时；trap < 100 ms |
+| X5 | 组件并发 API：同实例 8 个 async-lifted guest 任务经 `call_concurrent` + `run_concurrent` 事件循环交错（各 sleep 100 ms） | 总耗时 < 理论串行一半 |
+
+X 组与 M 组互补：M 组量「生产命令面」的调用模型开销，X 组量「异步机制本身」
+的语义与成本（挂起 / 并发 / 抢占）。X5 是「同实例能否异步同时调用」的直接
+回答：`call` / `call_async` 因独占 `&mut Store` 天然串行，CM Async ABI 的
+guest 任务事件循环才是同实例并发的路径。
 
 ## 数量级门禁
 
@@ -143,8 +167,14 @@ S4 也可用 `--group S4` 精确点名单跑）。
 | S1 同时常驻（32 档） | 只记录容量探针，不设门禁（能跑到多少记多少） |
 | S2 并发扇出 | 总耗时 < 1 s；单命令中位数 < 50 ms；失败数 = 0 |
 | S3 停用回收 | 停用总耗时 < 60 s；停用后 activated 实例 = 0 |
-| S4 最大同时常驻（full） | 最大可用数 ≥ 16；RSS / 延迟上限默认 4 GiB / 10 ms（`--rss-ceiling-mib` 可调）；上限本身不设门禁 |
+| S4 最大同时常驻（full） | 最大可用数 ≥ 16；RSS / 空载延迟 / 并发回执 p95 上限默认 4 GiB / 10 ms / 50 ms（`--rss-ceiling-mib` 可调）；上限本身不设门禁 |
+| S5 持续负载 | 失败 = 0；吞吐 > 50 cmd/s；单命令 p95 < 50 ms；最差波次 < 1 s；RSS 漂移 < 512 MiB |
 | F1 注册表投影（256 档） | 取数 < 100 ms；JSON < 4 MiB |
+| X1 call_async / sync 开销比 | < 10× |
+| X2 跨 Store 并行加速比 | ≥ 2×（真并行） |
+| X3 异步导入挂起等效并发度 | ≥ 4×（16 路 sleep 不串行） |
+| X4 epoch 交错完成时间差 / fuel trap | < 单次 spin 耗时 / < 100 ms |
+| X5 同实例并发总耗时 | < 理论串行一半 |
 | M1 1 MiB echo × 64 并发 | 单次中位数 < 20 ms |
 | M1 1 MiB KV × 8 并发 | 单次中位数 < 100 ms |
 | M2 队列饱和 | 入队 ≤ 64；拒绝 ≥ 16；非队列满错误 = 0 |
@@ -199,7 +229,14 @@ bridge 各组的门限沿用迁移前口径，见 `src/modules/bridge.rs` 各场
 - `--compare`：按测点 id 对齐打印变化百分比，跨机器不可比，同机前后对比才有意义；
 - 归档报告：落 `reports/`，文件名日期前缀（如
   [`reports/2026-10-21-full-performance-report.md`](reports/2026-10-21-full-performance-report.md)，
-  已包含 M 调用矩阵与桌面应用性能评价）。
+  已包含 M 调用矩阵与桌面应用性能评价；
+  [`reports/2026-11-28-host-capacity-report.md`](reports/2026-11-28-host-capacity-report.md)
+  专答「最多同时常驻多少个且流畅」（S4/S5 + X 组机制佐证）；
+  [`reports/2026-11-28-host-capacity-gui-report.md`](reports/2026-11-28-host-capacity-gui-report.md)
+  是真实 GUI 阶梯口径（N 副本常驻 + 真实前端，runner 住应用仓 `scripts/e2e-scale.mjs`）；
+  [`reports/2026-11-28-frontend-loop-latency-report.md`](reports/2026-11-28-frontend-loop-latency-report.md)
+  专答「前端点击 → wasm 命令 → 返回 → 渲染完成」全环时延 × 参数体积
+  （仪器 = 应用仓 `apps/latency-bench`，GUI E2E 驱动）。
 
 ## 边界
 

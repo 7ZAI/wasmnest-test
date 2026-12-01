@@ -9497,6 +9497,7 @@ dependencies = [
  "wasmnest-desktop-runtime",
  "wasmnest-plugin-api",
  "wasmnest-wasm-core",
+ "wasmtime",
 ]
 
 [[package]]

@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use perf_tests::env::Environment;
-use perf_tests::modules::{apps, boundary, bridge};
+use perf_tests::modules::{apps, boundary, bridge, wasm_async};
 use perf_tests::report::Report;
 use perf_tests::support::repo_paths;
 
@@ -87,6 +87,12 @@ fn main() -> ExitCode {
                 println!("  [{group}] {id:<28} {title}");
             }
         }
+        if modules.wasm_async {
+            println!("[wasm_async] wasmtime 异步机制探针");
+            for (id, group, title) in wasm_async::list() {
+                println!("  [{group}] {id:<28} {title}");
+            }
+        }
         return ExitCode::SUCCESS;
     }
 
@@ -128,7 +134,12 @@ fn main() -> ExitCode {
     };
 
     if modules.bridge {
-        if let Err(e) = rt.block_on(bridge::run(full, iters, group_filter.as_deref(), &mut report)) {
+        if let Err(e) = rt.block_on(bridge::run(
+            full,
+            iters,
+            group_filter.as_deref(),
+            &mut report,
+        )) {
             eprintln!("[perf] bridge 模块失败: {e:#}");
             report.failures.push(format!("bridge: {e:#}"));
         }
@@ -149,6 +160,17 @@ fn main() -> ExitCode {
         if let Err(e) = rt.block_on(apps::run(full, iters, group_filter.as_deref(), &mut report)) {
             eprintln!("[perf] apps 模块失败: {e:#}");
             report.failures.push(format!("apps: {e:#}"));
+        }
+    }
+    if modules.wasm_async {
+        if let Err(e) = rt.block_on(wasm_async::run(
+            full,
+            iters,
+            group_filter.as_deref(),
+            &mut report,
+        )) {
+            eprintln!("[perf] wasm_async 模块失败: {e:#}");
+            report.failures.push(format!("wasm_async: {e:#}"));
         }
     }
 
@@ -196,6 +218,7 @@ struct Modules {
     bridge: bool,
     boundary: bool,
     apps: bool,
+    wasm_async: bool,
 }
 
 impl Modules {
@@ -205,24 +228,34 @@ impl Modules {
                 bridge: true,
                 boundary: true,
                 apps: true,
+                wasm_async: true,
             }),
             "bridge" => Ok(Self {
                 bridge: true,
                 boundary: false,
                 apps: false,
+                wasm_async: false,
             }),
             "boundary" | "scale" => Ok(Self {
                 bridge: false,
                 boundary: true,
                 apps: false,
+                wasm_async: false,
             }),
             "apps" => Ok(Self {
                 bridge: false,
                 boundary: false,
                 apps: true,
+                wasm_async: false,
+            }),
+            "async" | "wasm-async" | "wasm_async" => Ok(Self {
+                bridge: false,
+                boundary: false,
+                apps: false,
+                wasm_async: true,
             }),
             other => Err(format!(
-                "未知模块 {other}；可用：all / bridge / boundary / apps（services / crossend 为第二批）"
+                "未知模块 {other}；可用：all / bridge / boundary / apps / async（services / crossend 为第二批）"
             )),
         }
     }

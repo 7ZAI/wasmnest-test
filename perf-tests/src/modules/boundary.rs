@@ -9,8 +9,12 @@
 //!   - S1 是**固定档探针**（full 跑 4/8/16/32），画规模曲线；16 个是交付门禁的
 //!     支撑下限，32 个只观察；
 //!   - S4 是**加压探针**：从 4 起翻倍加压，直到某一档不可用（装配 / 激活失败、
-//!     RSS 超上限、单命令延迟超响应上限），再二分收敛，直接回答「本次环境最多
-//!     同时跑多少个」并给出边界归因。上限可经 `--max-apps` 调高。
+//!     RSS 超上限、单命令延迟 / 并发回执 p95 超响应上限），再二分收敛，直接
+//!     回答「本次环境最多同时跑多少个」并给出边界归因。上限可经 `--max-apps`
+//!     调高；
+//!   - S5 是**持续负载流畅度探针**：门禁支撑数（16）个应用常驻，连续 2 s 波次
+//!     连发命令，量吞吐 / 命令长尾 / 最差波次（卡顿）/ RSS 漂移——回答
+//!     「这个规模下流畅运行吗」，与 S4 的瞬时口径互补。
 //!   S1/S4 的被测物都是**合成夹具**（同一 bench 组件多属主）：测的是宿主 wasm
 //!   实例容量，不是真实业务应用的内存画像——真实应用的常驻增量与按内存估算
 //!   的容量见 apps 模块 R1。
@@ -45,6 +49,10 @@ pub const DEFAULT_RSS_CEILING_MIB: f64 = 4096.0;
 /// Rust 层的「卡顿」代理：N 个常驻下单命令中位数上限（µs）。
 /// 前端帧率不在无头进程里测，这里只保证命令面没有被调度拖垮。
 const RESPONSIVE_PING_US: f64 = 10_000.0;
+/// 「流畅」的并发口径：N 个常驻实例**同时**各发一条命令时，单命令 p95 上限
+/// （µs）。空载串行 ping 过不了卡顿判定（命令面活着但被并发拖垮的宿主照样
+/// 卡），与 S2 并发扇出的中位数门限（50 ms）同一口径。
+const RESPONSIVE_FANOUT_P95_US: f64 = 50_000.0;
 
 /// 规模探针的可调边界（CLI 注入；同时写进报告，避免「默认值当成结论」）。
 #[derive(Debug, Clone, Copy)]
@@ -73,11 +81,42 @@ struct Scenario {
 
 fn all() -> Vec<Scenario> {
     vec![
-        Scenario { id: "S1", group: "S", title: "同时常驻规模（4/8/16/32）", smoke: true },
-        Scenario { id: "S2", group: "S", title: "N 实例并发命令扇出", smoke: false },
-        Scenario { id: "S3", group: "S", title: "N 实例停用与 RSS 回收", smoke: false },
-        Scenario { id: "S4", group: "S", title: "最大同时常驻（加压到边界）", smoke: false },
-        Scenario { id: "F1", group: "F", title: "宿主→前端注册表投影（4/16/64/256）", smoke: true },
+        Scenario {
+            id: "S1",
+            group: "S",
+            title: "同时常驻规模（4/8/16/32）",
+            smoke: true,
+        },
+        Scenario {
+            id: "S2",
+            group: "S",
+            title: "N 实例并发命令扇出",
+            smoke: false,
+        },
+        Scenario {
+            id: "S3",
+            group: "S",
+            title: "N 实例停用与 RSS 回收",
+            smoke: false,
+        },
+        Scenario {
+            id: "S4",
+            group: "S",
+            title: "最大同时常驻（加压到边界）",
+            smoke: false,
+        },
+        Scenario {
+            id: "S5",
+            group: "S",
+            title: "常驻持续负载流畅度（16 常驻 × 2s）",
+            smoke: false,
+        },
+        Scenario {
+            id: "F1",
+            group: "F",
+            title: "宿主→前端注册表投影（4/16/64/256）",
+            smoke: true,
+        },
     ]
 }
 
@@ -104,13 +143,12 @@ pub async fn run(
     // 例外：`--group S4` 这种**精确点名**允许在冒烟模式单跑——只想量上限时
     // 不必把整份矩阵跑一遍（门禁仍只在 --full 下生效）。
     let named = |id: &str| group_filter.is_some_and(|g| id.eq_ignore_ascii_case(g));
-    let enabled = |id: &str| {
-        full || named(id) || all().iter().any(|s| s.id == id && s.smoke)
-    };
+    let enabled = |id: &str| full || named(id) || all().iter().any(|s| s.id == id && s.smoke);
     let do_s1 = enabled("S1") && selected("S1", "S");
     let do_s2 = enabled("S2") && selected("S2", "S");
     let do_s3 = enabled("S3") && selected("S3", "S");
     let do_s4 = enabled("S4") && selected("S4", "S");
+    let do_s5 = enabled("S5") && selected("S5", "S");
     let do_f1 = enabled("F1") && selected("F1", "F");
 
     if do_s1 || do_s2 || do_s3 {
@@ -118,6 +156,9 @@ pub async fn run(
     }
     if do_s4 {
         run_capacity(full, limits, rep).await?;
+    }
+    if do_s5 {
+        run_sustained(iters, rep).await?;
     }
     if do_f1 {
         run_projection(full, rep).await?;
@@ -158,7 +199,8 @@ async fn run_scale(
                 // 整份报告打红；门禁本身在 S1.capacity / S1.active-16 上。
                 eprintln!("[boundary] S1 第 {n} 个实例激活失败: {error:#}");
                 if !full || n <= SUPPORTED_SCALE {
-                    rep.failures.push(format!("S1: 第 {n} 个实例激活失败: {error:#}"));
+                    rep.failures
+                        .push(format!("S1: 第 {n} 个实例激活失败: {error:#}"));
                 }
                 break;
             }
@@ -337,7 +379,10 @@ async fn record_scale_checkpoint(
         &format!("{n} 个常驻 RSS"),
         "MiB",
         vec![rss::mib(current)],
-        &format!("相对装配前增量 {:.1} MiB", rss::mib(current.saturating_sub(rss_before))),
+        &format!(
+            "相对装配前增量 {:.1} MiB",
+            rss::mib(current.saturating_sub(rss_before))
+        ),
     );
     rep.record(
         &format!("S1.ping-{n}"),
@@ -417,8 +462,7 @@ async fn run_fanout(
                 }
                 Ok(value) => {
                     failures += 1;
-                    rep.failures
-                        .push(format!("S2: {id} 回执异常: {value}"));
+                    rep.failures.push(format!("S2: {id} 回执异常: {value}"));
                 }
                 Err(error) => {
                     failures += 1;
@@ -492,10 +536,10 @@ pub const CAPACITY_PROBE_MARKER: &str = "WASMNEST_PERF_CAPACITY ";
 struct CapacityStep {
     /// 不可用时的精确档位（激活失败记「第几个实例」，其余记尝试档位）
     apps: usize,
-    /// 本档是否可用（装配成功 + 全部激活 + 回执正常 + RSS / 延迟在限内）
+    /// 本档是否可用（装配成功 + 全部激活 + 回执正常 + RSS / 延迟 / 并发 p95 在限内）
     usable: bool,
     /// 边界归因（`ok` / `assemble-failed` / `activation-failed` / `ping-failed`
-    /// / `rss-ceiling` / `latency` / `probe-crashed`）
+    /// / `rss-ceiling` / `latency` / `fanout-latency` / `probe-crashed`）
     reason: &'static str,
     /// 人读证据（失败原因或档位说明）
     detail: String,
@@ -513,6 +557,10 @@ struct ChildProbe {
     activate_ms: f64,
     #[serde(default)]
     ping_us: Vec<f64>,
+    /// 激活后全量并发 ping（N 路同时下发）的单命令延迟（µs）；
+    /// 「流畅」判定的证据——空载串行 ping 看不到调度被拖垮的宿主
+    #[serde(default)]
+    fanout_us: Vec<f64>,
     assemble_failure: Option<String>,
     activation_failure: Option<String>,
     /// 激活失败时是「第几个实例」（容量结论要精确序号）
@@ -576,6 +624,7 @@ async fn run_capacity(full: bool, limits: &ScaleLimits, rep: &mut Report) -> any
         "ping-failed" => "命令回执失败",
         "rss-ceiling" => "整进程 RSS 超过上限",
         "latency" => "单命令中位数超过响应上限",
+        "fanout-latency" => "并发回执 p95 超过流畅上限（负载下卡顿）",
         "probe-crashed" => "探针子进程异常退出（trap / OOM / 崩溃）",
         _ => "未归因",
     };
@@ -710,6 +759,16 @@ async fn probe_capacity_level(
             &note,
         );
     }
+    if !probe.fanout_us.is_empty() {
+        rep.record(
+            &format!("S4.step-{n}.fanout"),
+            GROUP,
+            &format!("{n} 档并发回执（{n} 路同时下发）"),
+            "µs",
+            probe.fanout_us.clone(),
+            &format!("全量并发 ping 的单命令延迟；p95 上限 {RESPONSIVE_FANOUT_P95_US:.0} µs"),
+        );
+    }
 
     Ok(CapacityStep {
         apps: probe.failed_at.unwrap_or(probe.apps),
@@ -721,8 +780,8 @@ async fn probe_capacity_level(
     })
 }
 
-/// 判定顺序：能不能跑（装配 / 激活 / 回执）→ 内存 → 响应。先报「跑不起来」，
-/// 再报「跑得慢」，避免把激活失败误读成性能退化。
+/// 判定顺序：能不能跑（装配 / 激活 / 回执）→ 内存 → 空载响应 → 并发流畅。
+/// 先报「跑不起来」，再报「跑得慢」，避免把激活失败误读成性能退化。
 fn verdict_from_probe(probe: &ChildProbe, limits: &ScaleLimits) -> (bool, &'static str, String) {
     if let Some(detail) = &probe.assemble_failure {
         return (false, "assemble-failed", detail.clone());
@@ -753,13 +812,22 @@ fn verdict_from_probe(probe: &ChildProbe, limits: &ScaleLimits) -> (bool, &'stat
             format!("单命令中位数 {ping_median:.1} µs > 响应上限 {RESPONSIVE_PING_US:.0} µs"),
         );
     }
+    // 并发回执用 p95 而不是中位数：N 路同时下发时中位数容易被掩盖，p95 直接
+    // 反映「有没有一批命令被明显拖慢」（卡顿的用户语义就是这批长尾命令）
+    let fanout_p95 = percentile(&probe.fanout_us, 0.95);
+    if fanout_p95.is_finite() && fanout_p95 > RESPONSIVE_FANOUT_P95_US {
+        return (
+            false,
+            "fanout-latency",
+            format!("并发回执 p95 {fanout_p95:.1} µs > 流畅上限 {RESPONSIVE_FANOUT_P95_US:.0} µs"),
+        );
+    }
     (true, "ok", String::new())
 }
 
 /// 父进程侧：起一个 `--capacity-probe <n>` 子进程并解析标记行。
 fn spawn_capacity_child(n: usize) -> anyhow::Result<ChildProbe> {
-    let exe = std::env::current_exe()
-        .map_err(|e| anyhow::anyhow!("取当前可执行文件失败: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| anyhow::anyhow!("取当前可执行文件失败: {e}"))?;
     let mut command = std::process::Command::new(exe);
     command.arg("--capacity-probe").arg(n.to_string());
     // 子进程与父进程同一构建；debug 构建由父进程的 --allow-debug 放行过
@@ -810,6 +878,7 @@ pub async fn capacity_probe_child(n: usize) -> anyhow::Result<()> {
             "activated": 0,
             "activate_ms": 0.0,
             "ping_us": Vec::<f64>::new(),
+            "fanout_us": Vec::<f64>::new(),
             "assemble_failure": format!("{error:#}"),
             "activation_failure": serde_json::Value::Null,
             "failed_at": serde_json::Value::Null,
@@ -829,10 +898,8 @@ pub async fn capacity_probe_child(n: usize) -> anyhow::Result<()> {
                     }
                     Err(error) => {
                         failed_at = Some(active.len() + 1);
-                        activation_failure = Some(format!(
-                            "第 {} 个实例激活失败：{error:#}",
-                            active.len() + 1
-                        ));
+                        activation_failure =
+                            Some(format!("第 {} 个实例激活失败：{error:#}", active.len() + 1));
                         break;
                     }
                 }
@@ -840,14 +907,17 @@ pub async fn capacity_probe_child(n: usize) -> anyhow::Result<()> {
 
             let rss_mib = rss::current_rss_bytes().map(rss::mib);
             let mut ping_us = Vec::with_capacity(active.len());
+            let mut fanout_us = Vec::with_capacity(active.len());
             let mut ping_failure: Option<String> = None;
             if activation_failure.is_none() {
                 for id in &active {
                     let started = Instant::now();
-                    match env.host.invoke_rust_command(id, "bench.ping", json!({})).await {
-                        Ok(value)
-                            if value.get("pong").and_then(|v| v.as_bool()) == Some(true) =>
-                        {
+                    match env
+                        .host
+                        .invoke_rust_command(id, "bench.ping", json!({}))
+                        .await
+                    {
+                        Ok(value) if value.get("pong").and_then(|v| v.as_bool()) == Some(true) => {
                             ping_us.push(micros(started.elapsed()));
                         }
                         Ok(value) => {
@@ -862,6 +932,38 @@ pub async fn capacity_probe_child(n: usize) -> anyhow::Result<()> {
                 }
             }
 
+            // 并发回执：全部常驻实例同时各发一条命令。「流畅」的并发口径——
+            // 串行 ping 只证明命令面活着，不证明负载下没有调度级卡顿。
+            if ping_failure.is_none() {
+                // map 的外层闭包是 FnMut：Arc 非拷贝，逐调用克隆句柄再 move 进 future
+                let calls = active.iter().map(|id| {
+                    let host = env.host.clone();
+                    async move {
+                        let started = Instant::now();
+                        let result = host.invoke_rust_command(id, "bench.ping", json!({})).await;
+                        (id, result, started.elapsed())
+                    }
+                });
+                for (id, result, duration) in join_all(calls).await {
+                    match result {
+                        Ok(value) if value.get("pong").and_then(|v| v.as_bool()) == Some(true) => {
+                            fanout_us.push(micros(duration));
+                        }
+                        // 并发轮不升级成失败：串行轮已证明可用性，这里只丢样本
+                        Ok(value) => {
+                            eprintln!(
+                                "[boundary] S4 {n} 档并发轮 {id} 回执异常（不计失败）: {value}"
+                            )
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "[boundary] S4 {n} 档并发轮 {id} 调用失败（不计失败）: {error:#}"
+                            )
+                        }
+                    }
+                }
+            }
+
             let payload = serde_json::json!({
                 "apps": n,
                 "rss_before_mib": rss_before_mib,
@@ -869,6 +971,7 @@ pub async fn capacity_probe_child(n: usize) -> anyhow::Result<()> {
                 "activated": active.len(),
                 "activate_ms": activate_ms,
                 "ping_us": ping_us,
+                "fanout_us": fanout_us,
                 "assemble_failure": serde_json::Value::Null,
                 "activation_failure": activation_failure,
                 "failed_at": failed_at,
@@ -881,6 +984,211 @@ pub async fn capacity_probe_child(n: usize) -> anyhow::Result<()> {
     };
 
     println!("{CAPACITY_PROBE_MARKER}{payload}");
+    Ok(())
+}
+
+// ==================== S5 · 持续负载流畅度 ====================
+
+/// S5 的常驻档位 = 交付门禁支撑数（不是探针上限）：持续负载回答的是
+/// 「生产规模下不卡顿」，S4 已经回答「上限到多少」
+const SUSTAINED_RESIDENT: usize = SUPPORTED_SCALE;
+/// 每轮持续负载窗口（秒）：窗口内波次背靠背连发，不给宿主喘息间隔
+const SUSTAINED_WINDOW_SECS: f64 = 2.0;
+/// 波次卡顿红线（ms）：一道波（N 条命令同时下发等全部返回）超过 1 s 就是
+/// 用户可感知的冻结——数量级门禁口径，不是回归线
+const SUSTAINED_WAVE_MAX_MS: f64 = 1_000.0;
+/// 持续负载下吞吐的数量级下限（cmd/s）：16 常驻 ping 链路正常时远高于此
+const SUSTAINED_THROUGHPUT_FLOOR: f64 = 50.0;
+/// 持续负载的 RSS 漂移上限（MiB）：纯 ping 负载不应有可见泄漏
+const SUSTAINED_RSS_DRIFT_MIB: f64 = 512.0;
+
+/// S5：N 个应用常驻 + 持续并发命令流，量「流畅运行」本身。
+///
+/// S4 的加压探针在每档只发一轮并发回执（瞬时口径）；本场景把负载**连续压
+/// `SUSTAINED_WINDOW_SECS` 秒**，看吞吐、命令延迟长尾、波次卡顿与 RSS 漂移——
+/// 「不卡顿」的用户语义是长时间挂着用不掉帧不冻结，单发探针测不到时间维度。
+async fn run_sustained(iters: usize, rep: &mut Report) -> anyhow::Result<()> {
+    let env = scale_env::build_wasm_instances(SUSTAINED_RESIDENT).await?;
+    let mut active: Vec<String> = Vec::with_capacity(SUSTAINED_RESIDENT);
+    for id in &env.ids {
+        env.host
+            .activate_plugin(id, false)
+            .await
+            .map_err(|e| anyhow::anyhow!("S5 激活 {id} 失败: {e:#}"))?;
+        active.push(id.clone());
+    }
+    anyhow::ensure!(
+        active.len() == SUSTAINED_RESIDENT,
+        "S5 常驻数不足: {} != {SUSTAINED_RESIDENT}",
+        active.len()
+    );
+
+    // 空载 ping 一轮：链路自检，同时把首调的冷启动开销挡在负载样本之外
+    for id in &active {
+        let value = env
+            .host
+            .invoke_rust_command(id, "bench.ping", json!({}))
+            .await
+            .map_err(|e| anyhow::anyhow!("S5 空载 ping {id} 失败: {e:#}"))?;
+        anyhow::ensure!(
+            value.get("pong").and_then(|v| v.as_bool()) == Some(true),
+            "S5 空载 ping {id} 回执异常: {value}"
+        );
+    }
+
+    let rss_before_load = rss::current_rss_bytes().unwrap_or(0);
+    let windows = iters.max(1);
+    let mut window_throughput = Vec::with_capacity(windows);
+    let mut call_samples: Vec<f64> = Vec::new();
+    let mut wave_samples: Vec<f64> = Vec::new();
+    let mut failures = 0usize;
+    let mut total_commands = 0usize;
+
+    for _ in 0..windows {
+        let window_start = Instant::now();
+        let mut window_calls = 0usize;
+        while window_start.elapsed().as_secs_f64() < SUSTAINED_WINDOW_SECS {
+            let started = Instant::now();
+            // map 的外层闭包是 FnMut：Arc 非拷贝，逐调用克隆句柄再 move 进 future
+            let calls = active.iter().map(|id| {
+                let host = env.host.clone();
+                async move {
+                    let call_started = Instant::now();
+                    let result = host.invoke_rust_command(id, "bench.ping", json!({})).await;
+                    (id, result, call_started.elapsed())
+                }
+            });
+            for (id, result, duration) in join_all(calls).await {
+                match result {
+                    Ok(value) if value.get("pong").and_then(|v| v.as_bool()) == Some(true) => {
+                        call_samples.push(micros(duration));
+                        window_calls += 1;
+                    }
+                    Ok(value) => {
+                        failures += 1;
+                        rep.failures.push(format!("S5: {id} 回执异常: {value}"));
+                    }
+                    Err(error) => {
+                        failures += 1;
+                        rep.failures.push(format!("S5: {id} 调用失败: {error:#}"));
+                    }
+                }
+            }
+            wave_samples.push(micros(started.elapsed()) / 1000.0);
+        }
+
+        let window_secs = window_start.elapsed().as_secs_f64();
+        total_commands += window_calls;
+        window_throughput.push(window_calls as f64 / window_secs.max(1e-9));
+    }
+
+    let rss_after_load = rss::current_rss_bytes().unwrap_or(rss_before_load);
+    let rss_drift = rss::mib(rss_after_load.saturating_sub(rss_before_load));
+    let wave_max = wave_samples.iter().cloned().fold(0.0f64, f64::max);
+    let call_p95 = percentile(&call_samples, 0.95);
+    // 先算门禁值再 move 样本进 record（record 收所有权）
+    let throughput_min = window_throughput.iter().cloned().fold(f64::NAN, f64::min);
+
+    rep.record(
+        "S5.resident",
+        "S 宿主规模",
+        "持续负载常驻数",
+        "个",
+        vec![active.len() as f64],
+        "交付门禁支撑档（S4 管上限，本场景管流畅度）",
+    );
+    rep.record(
+        "S5.commands",
+        "S 宿主规模",
+        "持续负载总命令数",
+        "个",
+        vec![total_commands as f64],
+        &format!("{windows} 轮 × {SUSTAINED_WINDOW_SECS} s 连发"),
+    );
+    rep.record(
+        "S5.throughput",
+        "S 宿主规模",
+        "持续负载吞吐",
+        "cmd/s",
+        window_throughput,
+        "每窗口实测吞吐；门限是数量级下限",
+    );
+    rep.record(
+        "S5.call-latency",
+        "S 宿主规模",
+        "持续负载单命令延迟",
+        "µs",
+        call_samples,
+        &format!("p95 上限 {RESPONSIVE_FANOUT_P95_US:.0} µs（与 S4 并发口径一致）"),
+    );
+    rep.record(
+        "S5.wave-ms",
+        "S 宿主规模",
+        "波次耗时（N 条命令等全部返回）",
+        "ms",
+        wave_samples,
+        "背靠背连发；max 列即最差波次",
+    );
+    rep.record(
+        "S5.wave-max",
+        "S 宿主规模",
+        "最差波次耗时",
+        "ms",
+        vec![wave_max],
+        "卡顿红线：用户可感知的冻结阈值",
+    );
+    rep.record(
+        "S5.rss-drift",
+        "S 宿主规模",
+        "负载期间 RSS 漂移",
+        "MiB",
+        vec![rss_drift],
+        "负载后 − 负载前；纯 ping 负载不应有可见增长",
+    );
+
+    rep.budget(
+        "S5.failures",
+        "持续负载不得失败",
+        failures as f64,
+        1.0,
+        "个",
+        Cmp::Less,
+    );
+    rep.budget(
+        "S5.throughput",
+        "持续负载吞吐不得数量级塌陷",
+        throughput_min,
+        SUSTAINED_THROUGHPUT_FLOOR,
+        "cmd/s",
+        Cmp::Greater,
+    );
+    rep.budget(
+        "S5.call-p95",
+        "持续负载单命令 p95 不得数量级变慢",
+        call_p95,
+        RESPONSIVE_FANOUT_P95_US,
+        "µs",
+        Cmp::Less,
+    );
+    rep.budget(
+        "S5.wave-max",
+        "最差波次不得构成可感知卡顿",
+        wave_max,
+        SUSTAINED_WAVE_MAX_MS,
+        "ms",
+        Cmp::Less,
+    );
+    rep.budget(
+        "S5.rss-drift",
+        "持续负载不得有数量级内存泄漏",
+        rss_drift,
+        SUSTAINED_RSS_DRIFT_MIB,
+        "MiB",
+        Cmp::Less,
+    );
+
+    let _ = env.deactivate_all(&active).await;
+    env.cleanup();
     Ok(())
 }
 
@@ -903,7 +1211,10 @@ async fn run_projection(full: bool, rep: &mut Report) -> anyhow::Result<()> {
         let list_us = micros(started.elapsed());
         if plugins.len() != n {
             env.cleanup();
-            anyhow::bail!("F1 清单投影数量不符: {} != {n}（有插件未装载）", plugins.len());
+            anyhow::bail!(
+                "F1 清单投影数量不符: {} != {n}（有插件未装载）",
+                plugins.len()
+            );
         }
 
         let payload = serde_json::to_vec(&plugins)?;
@@ -968,4 +1279,17 @@ fn median(samples: &[f64]) -> f64 {
     let mut sorted = samples.to_vec();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     sorted[sorted.len() / 2]
+}
+
+/// 分位值（与 `Report::record` 的 p95 取法同口径：ceil 索引，空样本 NaN）
+fn percentile(samples: &[f64], ratio: f64) -> f64 {
+    if samples.is_empty() {
+        return f64::NAN;
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let index = ((sorted.len() as f64 * ratio).ceil() as usize)
+        .saturating_sub(1)
+        .min(sorted.len() - 1);
+    sorted[index]
 }

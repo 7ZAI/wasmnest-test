@@ -27,6 +27,11 @@ wasmnest-desktop-lib = { package = "wasmnest-desktop-runtime", path = "../../was
 # 无头运行时装配面（真实 app 的 instantiate/activate 细粒度测点用）
 wasmnest-wasm-core = { path = "../../wasmnest-lib/wasmnest-wasm-core", default-features = false, features = ["test-support"] }
 
+# wasmtime 异步探针（X 组）直用引擎原语：与 wasm-core 同版本进同一依赖图
+# （feature 并集——`async` 是 wasmtime 默认 feature，`component-model-async`
+# 经 wasm-core 的 wasmtime-wasi p3 传递启用；本处声明只为直接 use）。
+wasmtime = "48"
+
 # ABI 形态常量（patch 指回工作树 SDK，见文末 [patch.crates-io]）
 wasmnest-plugin-api = "0.0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-util"] }
