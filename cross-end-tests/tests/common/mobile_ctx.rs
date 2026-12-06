@@ -13,9 +13,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tauri::ipc::{Channel, InvokeResponseBody};
 use wasmnest_mobile_lib::router::MobileEvent;
 use wasmnest_mobile_lib::state::{clear_global_token, get_connection_manager, set_global_token};
-use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// 单次测试的等待预算（CI 慢机放宽：spec §4 预算 5s，此处 15s）
 pub const WAIT_TIMEOUT: Duration = Duration::from_secs(15);

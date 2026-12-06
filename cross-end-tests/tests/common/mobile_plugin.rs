@@ -17,6 +17,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tauri::ipc::{Channel, InvokeResponseBody};
 use wasmnest_mobile_lib::plugin::guest_events::MobileGuestEvents;
 use wasmnest_mobile_lib::plugin::manager::mobile_core_config;
 use wasmnest_mobile_lib::plugin::terminal_stream::terminal_stream_gateway;
@@ -27,7 +28,6 @@ use wasmnest_wasm_core::manager::runtime::{AbiPolicy, LoadedWasmPlugin, WasmRunt
 use wasmnest_wasm_core::test_support::{
     build_host_ctx_with, runtime_engine, setup_headless_runtime_with_config, MockPorts,
 };
-use tauri::ipc::{Channel, InvokeResponseBody};
 // wasmtime 经 wasm-core re-export（避免本包另锁一份 wasmtime 版本）
 use wasmnest_wasm_core::wasmtime::component::Component;
 
@@ -194,12 +194,9 @@ impl MobilePluginWorld {
 
     /// 链路状态快照（`bedcode.get-state`；前端对账的同一观测面）
     pub async fn state(&self, session_id: &str) -> serde_json::Value {
-        self.invoke(
-            "bedcode.get-state",
-            serde_json::json!({ "sessionId": session_id }),
-        )
-        .await
-        .expect("get-state 必须可调用")
+        self.invoke("bedcode.get-state", serde_json::json!({ "sessionId": session_id }))
+            .await
+            .expect("get-state 必须可调用")
     }
 
     /// 轮询链路状态直到谓词满足（超时 panic 并打印最后一次快照）

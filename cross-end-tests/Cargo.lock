@@ -135,7 +135,6 @@ version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e5f794807f82bbd36430c12cd600c73bbab0f52fdde4f0ed49978df113f4807f"
 dependencies = [
- "actix-macros",
  "futures-core",
  "tokio",
 ]
@@ -9556,6 +9555,7 @@ dependencies = [
  "wasmnest-desktop-runtime",
  "wasmnest-discovery-engine",
  "wasmnest-host-kit",
+ "wasmnest-server-base",
  "wasmnest-server-core",
  "wasmnest-server-websocket",
 ]
@@ -9579,7 +9579,7 @@ dependencies = [
 
 [[package]]
 name = "wasmnest-desktop-runtime"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "actix",
  "actix-web",
@@ -9704,7 +9704,7 @@ dependencies = [
 
 [[package]]
 name = "wasmnest-mobile"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -9765,18 +9765,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "wasmnest-plugin-api"
-version = "0.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6dfbb6d62dc0504c43a96de143f3839bcece1f8987f24a27f67335d8098ffdb5"
-dependencies = [
- "anyhow",
- "inventory",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -9859,14 +9847,12 @@ dependencies = [
  "actix-cors",
  "actix-service",
  "actix-web",
- "async-trait",
  "base64 0.22.1",
  "chrono",
  "hex",
  "rusqlite",
  "serde",
  "serde_json",
- "sysinfo",
  "tokio",
  "tracing",
  "wasmnest-crypto-engine",
@@ -9935,7 +9921,6 @@ name = "wasmnest-server-websocket"
 version = "0.0.1"
 dependencies = [
  "actix",
- "actix-rt",
  "actix-web",
  "actix-web-actors",
  "async-trait",
@@ -10006,7 +9991,6 @@ dependencies = [
  "wasmnest-contract",
  "wasmnest-host-api-core",
  "wasmnest-host-kit",
- "wasmnest-plugin-api",
  "wasmnest-server-base",
  "wasmnest-server-http",
  "wasmnest-server-peer-net",

@@ -7,7 +7,7 @@
 //!
 //! ## 为什么这个场景必须走 supervisor 启动（而不是 `start_server`）
 //!
-//! 服务器生命周期的**实现**是 `wasmnest_server_core::supervisor::ServerSupervisor`：
+//! 服务器生命周期的**实现**是 `wasmnest_desktop_lib::server::supervisor::ServerSupervisor`：
 //! 它把端口写进自己的状态（`/api/health` 的 `port` 取自这里）、登记 mDNS 广播
 //! （`start_mdns_advertisement`）、重置指标。生产 GUI 不再在 boot 自启服务器——
 //! 应用注册端点时经服务租约 acquire `net.transport`，由 `TransportService`
@@ -21,7 +21,7 @@
 //!
 //! 本场景用 mDNS 做「发现」。广播实例名 = `WasmNest-<device_name>-<instance_id>`，
 //! `device_name` 取系统信息端口（宿主壳代理 = 机器名），`instance_id` 是
-//! `wasmnest_server_core::supervisor::mdns_instance_id()` 给出的进程唯一后缀。
+//! `wasmnest_desktop_lib::server::supervisor::mdns_instance_id()` 给出的进程唯一后缀。
 //!
 //! 历史问题：旧版实例名只有 `WasmNest-<device_name>`，同机跑着真桌面端时与 rig
 //! 逐字相同 → 两个应答者抢同一实例名，RFC 6762 把后到者改名；移动端发现缓存
@@ -105,7 +105,7 @@ async fn scenario(port: u16, discovery: &MdnsDiscovery) {
     let expected_instance = format!(
         "{}-{}.{}",
         display_name,
-        wasmnest_server_core::supervisor::mdns_instance_id(),
+        wasmnest_desktop_lib::server::supervisor::mdns_instance_id(),
         wasmnest_discovery_engine::types::SERVICE_TYPE
     );
     let expected_version = desktop_ctx::advertised_app_version();

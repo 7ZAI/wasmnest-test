@@ -266,7 +266,7 @@ pub fn set_link_crypto_enabled(enabled: bool) {
 /// **GET 空 body 协商不计数**（否则会高估加密吞吐）。故“有 body 的加密往返”
 /// 每趟 +2，是 P-003 的直接证据。
 pub fn link_crypto_counters() -> (u64, u64, u64) {
-    let m = wasmnest_server_core::metrics::MetricsCollector::global().sample(0, 0.0, 0);
+    let m = wasmnest_server_base::metrics::MetricsCollector::global().sample(0, 0.0, 0);
     (m.encrypted_frames, m.decrypt_failures, m.response_key_miss)
 }
 
@@ -421,15 +421,11 @@ pub fn advertised_app_version() -> String {
 /// 因此 mDNS / health 场景必须走这条路径（等价于「有应用持有传输面」）；
 /// 其余场景走 [`start_server`]（更轻）。
 pub async fn start_server_via_supervisor(port: u16) {
+    use wasmnest_desktop_lib::server::supervisor::ServerSupervisor;
     use wasmnest_server_base::ports::get as ports_get;
-    use wasmnest_server_core::supervisor::ServerSupervisor;
 
     let supervisor = ServerSupervisor::global();
     supervisor.init_config(port).await;
-    wasmnest_server_websocket::WebSocketManager::global()
-        .init()
-        .await
-        .expect("WebSocketManager init（GUI bootstrap 同一步）");
     // 端口面必须已装配（`install_server_ports`）——否则 supervisor 直接报
     // "server lifecycle port unavailable"
     assert!(
@@ -444,7 +440,7 @@ pub async fn start_server_via_supervisor(port: u16) {
 
 /// 停止 supervisor 管理的服务器（幂等）
 pub async fn stop_server_via_supervisor() {
-    let _ = wasmnest_server_core::supervisor::ServerSupervisor::global()
+    let _ = wasmnest_desktop_lib::server::supervisor::ServerSupervisor::global()
         .stop()
         .await;
 }

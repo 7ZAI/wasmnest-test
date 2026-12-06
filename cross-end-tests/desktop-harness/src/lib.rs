@@ -386,7 +386,7 @@ pub fn set_link_crypto_enabled(enabled: bool) {
 
 /// 桌面侧链路加密计数器快照（**只读**：加密帧数 / 解密失败数 / 响应取钥失败数）
 pub fn link_crypto_counters() -> (u64, u64, u64) {
-    let m = wasmnest_server_core::metrics::MetricsCollector::global().sample(0, 0.0, 0);
+    let m = wasmnest_server_base::metrics::MetricsCollector::global().sample(0, 0.0, 0);
     (m.encrypted_frames, m.decrypt_failures, m.response_key_miss)
 }
 
