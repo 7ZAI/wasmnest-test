@@ -9,7 +9,8 @@ perf-harness
 ├─ bridge 模块   宿主 ↔ wasm 插件的桥接原语（迁移自平台仓 wasm_bridge_bench）
 ├─ boundary 模块 宿主规模（N 个应用同时常驻、加压到容量边界、持续负载流畅度）与宿主 → 前端注册表投影边界
 ├─ apps 模块     四个随包业务应用的真实命令链路（ai-chatbox / agent-hub / BedCode / file-transfer）
-└─ wasm_async 模块 wasmtime 异步机制探针（调用形态 / 并发语义 / 抢占，见 docs/wasmtime-async.md）
+├─ wasm_async 模块 wasmtime 异步机制探针（调用形态 / 并发语义 / 抢占，见 docs/wasmtime-async.md）
+└─ worker 模块   worker 调度器数据面与吞吐（submit 受理、输入/输出尺寸扫描、单/双插件并发、持续负载）
 ```
 
 ## 前置条件
@@ -36,6 +37,8 @@ cargo run --release --bin perf-harness -- --full
 cargo run --release --bin perf-harness -- --module apps --full
 cargo run --release --bin perf-harness -- --module boundary --full
 cargo run --release --bin perf-harness -- --module bridge --group E
+cargo run --release --bin perf-harness -- --module worker --full
+cargo run --release --bin perf-harness -- --module worker --group W2
 cargo run --release --bin perf-harness -- --group K --iters 10
 cargo run --release --bin perf-harness -- --module async --full
 
@@ -54,7 +57,7 @@ cargo run --release --bin perf-harness -- --full --compare baseline.json
 
 | 参数 | 含义 |
 | --- | --- |
-| `--module bridge\|boundary\|apps\|async\|all` | 模块选择（默认 all；services / crossend 为第二批） |
+| `--module bridge\|boundary\|apps\|async\|worker\|all` | 模块选择（默认 all；services / crossend 为第二批） |
 | `--full` | 全量场景；默认只跑冒烟子集 |
 | `--group <G>` | 单字母分组或 id 子串过滤；**精确点名**（如 `--group S4`）时冒烟模式也会跑该非冒烟场景 |
 | `--max-apps <N>` | S4 加压探针的上限（默认 256；达到即记「未触底」） |
@@ -135,8 +138,29 @@ N 路同时下发时的长尾才是卡顿的用户语义。二分依赖「档位
 | L | L1–L5 | file-transfer：设置、设备快照写读（64 / 512 条）、任务与历史列表 |
 | R | R1 | 四应用常驻后的当前 RSS / 峰值 RSS（最后执行，必须最后）；逐应用激活增量 `R1.rss-delta.<app>` 与按可用内存估算的真实应用容量 `R1.real-app-estimate`（估算，非实测上限） |
 
-冒烟子集：`A1 D2 S1 F1 H1 I1 J1 K1 L1 R1`（S2/S3/S4/S5 与 X 组只在 `--full` 下跑；
-S4 / S5 / X 场景也可用 `--group S4` 式精确点名单跑）。
+冒烟子集：`A1 D2 S1 F1 H1 I1 J1 K1 L1 R1 W1 W4`（S2/S3/S4/S5、M、X 与 W2/W3/W5/W6/W7 只在 `--full` 下跑；
+S4 / S5 / X / W 场景也可用 `--group S4` 式精确点名单跑）。
+
+### worker（worker 调度器）
+
+被测物是 wasm-core 的真实 worker 调度链路：主插件夹具调 `host-worker.submit(worker, input)`，
+worker 在独立线程 + 独立 Store 中执行，终态经 `events-worker.on-worker-event` 回到主插件。
+夹具复用 wasm-core 自持的 `worker-main` / `worker-guest`（wasm32-wasip2），只改清单 id 摆成
+两个插件属主（单插件并发上限 4、全局上限 8，双属主才能压满全局位）。与 `wasm_async`
+（绕过 PluginHost 的引擎原语）互补：W 组量的是生产 worker 链路的调度、拷贝与投递成本。
+
+| 场景 | 覆盖 | 判定 |
+| --- | --- | --- |
+| W1 | `worker.submit` 受理往返（连续提交，返回 jobId 即受理） | 中位数 < 5 ms |
+| W2 | **输入数据面**尺寸扫描 0 / 1 KiB / 16 KiB / 64 KiB / 256 KiB / ~1 MiB：端到端、`run` 本体、ns/B、调度+投递开销 | 空载 < 100 ms；1 MiB < 500 ms |
+| W3 | **输出数据面**尺寸扫描（`big-output`）：端到端、`run` 本体、ns/B、调度+投递开销 | 1 MiB < 500 ms |
+| W4 | 空载 job 端到端 / `run` 本体 / 提交受理（冒烟主链） | 端到端 < 100 ms |
+| W5 | 单插件 1 / 2 / 4 并发批吞吐（每档 32 job） | 4 并发 > 20 jobs/s |
+| W6 | 双插件各 4 并发（全局 8）：饱和吞吐与 `snapshot.running` 峰值 | 峰值 ≥ 8；吞吐 > 20 jobs/s |
+| W7 | 单插件 4 并发持续 2 s 波次（`--iters` = 窗口数）：吞吐 / 最差波次 | 失败 = 0；吞吐 > 20 jobs/s |
+
+口径：`e2e` = submit → 主插件收到终态事件（含排队、实例化、执行、投递与事件轮询粒度）；
+`run` = 调度器 `duration_us_total` 增量（仅 `run` 本体，不含编译 / 实例化 / 投递）。
 
 ### wasm_async（wasmtime 异步机制探针，full）
 
@@ -193,6 +217,13 @@ guest 任务事件循环才是同实例并发的路径。
 | K3 preset-create / preset-delete | < 200 ms |
 | L1 get-settings / L3 get-device-snapshot / L4 list-tasks / L5 list-history | < 100 ms |
 | L2 save-device-snapshot 64 条 / L2b 512 条 | < 100 ms / < 500 ms |
+| W1 worker.submit 受理 | < 5 ms |
+| W2 输入数据面（0 B / 1 MiB） | < 100 ms / < 500 ms |
+| W3 输出数据面（1 MiB） | < 500 ms |
+| W4 空载 job 端到端 | < 100 ms |
+| W5 单插件 4 并发吞吐 | > 20 jobs/s |
+| W6 双插件全局并发 | 并行峰值 ≥ 8；吞吐 > 20 jobs/s |
+| W7 持续吞吐 | 失败 = 0；吞吐 > 20 jobs/s |
 | R1 四应用常驻 RSS | < 4 GiB |
 
 bridge 各组的门限沿用迁移前口径，见 `src/modules/bridge.rs` 各场景的
@@ -236,7 +267,9 @@ bridge 各组的门限沿用迁移前口径，见 `src/modules/bridge.rs` 各场
   是真实 GUI 阶梯口径（N 副本常驻 + 真实前端，runner 住应用仓 `scripts/e2e-scale.mjs`）；
   [`reports/2026-11-28-frontend-loop-latency-report.md`](reports/2026-11-28-frontend-loop-latency-report.md)
   专答「前端点击 → wasm 命令 → 返回 → 渲染完成」全环时延 × 参数体积
-  （仪器 = 应用仓 `apps/latency-bench`，GUI E2E 驱动）。
+  （仪器 = 应用仓 `apps/latency-bench`，GUI E2E 驱动）；
+  [`reports/2026-12-06-worker-performance-report.md`](reports/2026-12-06-worker-performance-report.md)
+  专答 worker 数据面（输入/输出 0 B~1 MiB）与宿主吞吐（单插件 4 / 全局 8 并发、持续负载）。
 
 ## 边界
 
@@ -259,6 +292,10 @@ bridge 各组的门限沿用迁移前口径，见 `src/modules/bridge.rs` 各场
   `src/__tests__/shell/appPreviewScale.test.ts`（32 个预览）与
   `useShellApps.test.ts`（256 条清单投影）锁定。真实 WebView 的帧率 / 内存
   仍需 GUI e2e，不在本仓的无头 release 数字里。
+- **worker 是宿主侧机制**：W 组不经过前端；「app ↔ worker」的数据面指**主插件 ↔
+  宿主 ↔ worker**（WIT string JSON，输入 / 输出各 1 MiB 上限）。真实前端拿到
+  worker 结果还要再走主插件的总线 / 事件通道，那一段由 bridge C/D 组覆盖。
+  双属主是压满全局并发位的必要条件，不能用一个属主冒充全局吞吐。
 - 第二批：`services`（宿主服务面）与 `crossend`（跨端互连性能）。
 - 移动端应用产物、file-transfer 原生核（rust/core）单测性能暂未纳入。
 - 平台仓的夹具、打包脚本（`bench:zip`）与 e2e 用例仍在平台仓；本工程只接管宿主侧驱动。

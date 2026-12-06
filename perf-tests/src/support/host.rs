@@ -27,6 +27,28 @@ pub async fn assemble(
     plugins_dir: &Path,
     first_party_dirs: Vec<(&'static str, Vec<TrustedDir>)>,
 ) -> anyhow::Result<AssembledHost> {
+    assemble_with_abi(
+        temp_root,
+        plugins_dir,
+        first_party_dirs,
+        wasmnest_wasm_core::manager::runtime::AbiPolicy {
+            form: Some(wasmnest_plugin_api::form::FORM_COMPONENT),
+        },
+    )
+    .await
+}
+
+/// 同 [`assemble`]，但由调用方指定 ABI 形态策略。
+///
+/// worker 基准复用 wasm-core 自持的 worker 夹具（手写 wit-bindgen，不是插件 SDK
+/// 产物，没有 SDK 的 `abi-form` 导出）；只有 `AbiPolicy::UNCONSTRAINED` 能装载它。
+/// 其余装配链（message bus / guest 事件 / 插件私有库根）与生产完全同一份。
+pub async fn assemble_with_abi(
+    temp_root: &Path,
+    plugins_dir: &Path,
+    first_party_dirs: Vec<(&'static str, Vec<TrustedDir>)>,
+    abi_policy: wasmnest_wasm_core::manager::runtime::AbiPolicy,
+) -> anyhow::Result<AssembledHost> {
     let user_plugins_dir = temp_root.join("user-plugins");
     std::fs::create_dir_all(&user_plugins_dir)?;
 
@@ -40,9 +62,7 @@ pub async fn assemble(
         None,
         None,
         first_party_dirs,
-        wasmnest_wasm_core::manager::runtime::AbiPolicy {
-            form: Some(wasmnest_plugin_api::form::FORM_COMPONENT),
-        },
+        abi_policy,
         Arc::new(wasmnest_desktop_lib::plugin::host_facts::DesktopHostFacts),
         None,
         None,

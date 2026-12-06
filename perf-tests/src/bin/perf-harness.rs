@@ -1,7 +1,7 @@
 //! 性能测试统一入口。
 //!
 //! 默认 smoke（秒级）；`--full` 跑完整矩阵。模块用 `--module` 选择
-//! （bridge / boundary / apps）。
+//! （bridge / boundary / apps / async / worker）。
 //! 性能测量只允许 release 构建：debug 数值没有产品意义，`--allow-debug`
 //! 仅用于开发 harness 本身。
 
@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use perf_tests::env::Environment;
-use perf_tests::modules::{apps, boundary, bridge, wasm_async};
+use perf_tests::modules::{apps, boundary, bridge, wasm_async, worker};
 use perf_tests::report::Report;
 use perf_tests::support::repo_paths;
 
@@ -93,6 +93,12 @@ fn main() -> ExitCode {
                 println!("  [{group}] {id:<28} {title}");
             }
         }
+        if modules.worker {
+            println!("[worker] worker 调度器数据面与吞吐");
+            for (id, group, title) in worker::list() {
+                println!("  [{group}] {id:<28} {title}");
+            }
+        }
         return ExitCode::SUCCESS;
     }
 
@@ -173,6 +179,17 @@ fn main() -> ExitCode {
             report.failures.push(format!("wasm_async: {e:#}"));
         }
     }
+    if modules.worker {
+        if let Err(e) = rt.block_on(worker::run(
+            full,
+            iters,
+            group_filter.as_deref(),
+            &mut report,
+        )) {
+            eprintln!("[perf] worker 模块失败: {e:#}");
+            report.failures.push(format!("worker: {e:#}"));
+        }
+    }
 
     println!("\n{}", report.render_table());
     report.print_budgets();
@@ -219,6 +236,7 @@ struct Modules {
     boundary: bool,
     apps: bool,
     wasm_async: bool,
+    worker: bool,
 }
 
 impl Modules {
@@ -229,33 +247,45 @@ impl Modules {
                 boundary: true,
                 apps: true,
                 wasm_async: true,
+                worker: true,
             }),
             "bridge" => Ok(Self {
                 bridge: true,
                 boundary: false,
                 apps: false,
                 wasm_async: false,
+                worker: false,
             }),
             "boundary" | "scale" => Ok(Self {
                 bridge: false,
                 boundary: true,
                 apps: false,
                 wasm_async: false,
+                worker: false,
             }),
             "apps" => Ok(Self {
                 bridge: false,
                 boundary: false,
                 apps: true,
                 wasm_async: false,
+                worker: false,
             }),
             "async" | "wasm-async" | "wasm_async" => Ok(Self {
                 bridge: false,
                 boundary: false,
                 apps: false,
                 wasm_async: true,
+                worker: false,
+            }),
+            "worker" | "workers" => Ok(Self {
+                bridge: false,
+                boundary: false,
+                apps: false,
+                wasm_async: false,
+                worker: true,
             }),
             other => Err(format!(
-                "未知模块 {other}；可用：all / bridge / boundary / apps / async（services / crossend 为第二批）"
+                "未知模块 {other}；可用：all / bridge / boundary / apps / async / worker（services / crossend 为第二批）"
             )),
         }
     }
