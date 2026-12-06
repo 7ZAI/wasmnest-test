@@ -129,7 +129,6 @@ version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e5f794807f82bbd36430c12cd600c73bbab0f52fdde4f0ed49978df113f4807f"
 dependencies = [
- "actix-macros",
  "futures-core",
  "tokio",
 ]
@@ -1617,7 +1616,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.9",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -9342,7 +9341,7 @@ dependencies = [
 
 [[package]]
 name = "wasmnest-desktop-runtime"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "actix",
  "actix-web",
@@ -9573,14 +9572,12 @@ dependencies = [
  "actix-cors",
  "actix-service",
  "actix-web",
- "async-trait",
  "base64 0.22.1",
  "chrono",
  "hex",
  "rusqlite",
  "serde",
  "serde_json",
- "sysinfo",
  "tokio",
  "tracing",
  "wasmnest-crypto-engine",
@@ -9649,7 +9646,6 @@ name = "wasmnest-server-websocket"
 version = "0.0.1"
 dependencies = [
  "actix",
- "actix-rt",
  "actix-web",
  "actix-web-actors",
  "async-trait",
@@ -9720,7 +9716,6 @@ dependencies = [
  "wasmnest-contract",
  "wasmnest-host-api-core",
  "wasmnest-host-kit",
- "wasmnest-plugin-api",
  "wasmnest-server-base",
  "wasmnest-server-http",
  "wasmnest-server-peer-net",
@@ -11620,4 +11615,4 @@ dependencies = [
 
 [[patch.unused]]
 name = "wasmnest-plugin-api"
-version = "0.0.2"
+version = "0.0.3"
