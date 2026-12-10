@@ -31,7 +31,7 @@ pub async fn assemble(
         temp_root,
         plugins_dir,
         first_party_dirs,
-        wasmnest_wasm_core::manager::runtime::AbiPolicy {
+        wasmnest_wasm_core::runtime::AbiPolicy {
             form: Some(wasmnest_plugin_api::form::FORM_COMPONENT),
         },
     )
@@ -47,25 +47,51 @@ pub async fn assemble_with_abi(
     temp_root: &Path,
     plugins_dir: &Path,
     first_party_dirs: Vec<(&'static str, Vec<TrustedDir>)>,
-    abi_policy: wasmnest_wasm_core::manager::runtime::AbiPolicy,
+    abi_policy: wasmnest_wasm_core::runtime::AbiPolicy,
 ) -> anyhow::Result<AssembledHost> {
     let user_plugins_dir = temp_root.join("user-plugins");
     std::fs::create_dir_all(&user_plugins_dir)?;
 
     let db = Arc::new(Mutex::new(Database::new(&temp_root.join("kernel.db"))?));
     db.lock().expect("db lock").init_schema()?;
+    let plugin_db_root = temp_root.join("plugin-dbs");
+    std::fs::create_dir_all(&plugin_db_root)?;
+    let storage = Arc::new(
+        wasmnest_desktop_lib::wasm_core::storage::PluginStorage::from_ports(
+            Arc::new(wasmnest_desktop_lib::db::SqliteKvRepository::new(
+                db.clone(),
+            )),
+            Arc::new(wasmnest_desktop_lib::db::SqliteAuthLedger::new(db.clone())),
+        ),
+    );
+    let parts = wasmnest_desktop_lib::wasm_core::host_api::context::HostStorageParts {
+        storage,
+        settings: Arc::new(wasmnest_desktop_lib::db::SqliteSettingsStore::new(
+            db.clone(),
+        )),
+        secrets: Arc::new(wasmnest_desktop_lib::db::SqliteSecretsStore::new(
+            db.clone(),
+        )),
+        plugin_db_factory: Arc::new(wasmnest_desktop_lib::db::SqlitePluginDbFactory::new()),
+        plugin_db_root: Some(plugin_db_root),
+        events: None,
+        prompts: None,
+        paths: Arc::new(
+            wasmnest_desktop_lib::wasm_core::host_api::ports::UnimplementedHostPaths,
+        ),
+    };
 
     let host = PluginHost::new(
-        db.clone(),
+        parts,
         plugins_dir,
         &user_plugins_dir,
-        None,
-        None,
-        first_party_dirs,
-        abi_policy,
-        Arc::new(wasmnest_desktop_lib::plugin::host_facts::DesktopHostFacts),
-        None,
-        None,
+        wasmnest_desktop_lib::wasm_core::HostAssemblyParts {
+            first_party_dirs,
+            abi: abi_policy,
+            host_facts: Arc::new(wasmnest_desktop_lib::plugin::host_facts::DesktopHostFacts),
+            platform_picker: None,
+            service_registry: None,
+        },
     )
     .await;
 
@@ -75,11 +101,6 @@ pub async fn assemble_with_abi(
     host.wasm_runtime().set_guest_events(Arc::new(
         wasmnest_desktop_lib::plugin::guest_events::DesktopGuestEvents,
     ));
-
-    let plugin_db_root = temp_root.join("plugin-dbs");
-    std::fs::create_dir_all(&plugin_db_root)?;
-    host.wasm_host_ctx()
-        .set_plugin_db_root(Some(plugin_db_root));
 
     Ok(AssembledHost { host, db })
 }

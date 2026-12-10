@@ -725,26 +725,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "bindgen"
-version = "0.72.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895"
-dependencies = [
- "bitflags 2.13.2",
- "cexpr",
- "clang-sys",
- "itertools 0.13.0",
- "log",
- "prettyplease",
- "proc-macro2",
- "quote",
- "regex",
- "rustc-hash",
- "shlex 1.3.0",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1008,7 +988,7 @@ dependencies = [
  "find-msvc-tools",
  "jobserver",
  "libc",
- "shlex 2.0.1",
+ "shlex",
 ]
 
 [[package]]
@@ -1016,15 +996,6 @@ name = "cesu8"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d43a04d8753f35258c91f8ec639f792891f748a1edbd759cf1dcea3382ad83c"
-
-[[package]]
-name = "cexpr"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6fac387a98bb7c37292057cffc56d62ecb629900026402633ae9160df93a8766"
-dependencies = [
- "nom 7.1.3",
-]
 
 [[package]]
 name = "cfb"
@@ -1117,17 +1088,6 @@ dependencies = [
  "crypto-common 0.1.7",
  "inout",
  "zeroize",
-]
-
-[[package]]
-name = "clang-sys"
-version = "1.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "157a8ba7b480713b56f4c09fd13fc3e0a22a5dfab8097ba61cbc5feef950788a"
-dependencies = [
- "glob",
- "libc",
- "libloading 0.8.9",
 ]
 
 [[package]]
@@ -3852,15 +3812,6 @@ dependencies = [
 
 [[package]]
 name = "itertools"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "413ee7dfc52ee1a4949ceeb7dbc8a33f2d6c088194d9f922fb8318faf1f01186"
-dependencies = [
- "either",
-]
-
-[[package]]
-name = "itertools"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
@@ -4179,7 +4130,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e9ec52138abedcc58dc17a7c6c0c00a2bdb4f3427c7f63fa97fd0d859155caf"
 dependencies = [
  "gtk-sys",
- "libloading 0.7.4",
+ "libloading",
  "once_cell",
 ]
 
@@ -4212,16 +4163,6 @@ checksum = "b67380fd3b2fbe7527a606e18729d21c6f3951633d0500574c4dc22d2d638b9f"
 dependencies = [
  "cfg-if",
  "winapi",
-]
-
-[[package]]
-name = "libloading"
-version = "0.8.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
-dependencies = [
- "cfg-if",
- "windows-link",
 ]
 
 [[package]]
@@ -4696,17 +4637,6 @@ name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
-
-[[package]]
-name = "macro-string"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59a9dbbfc75d2688ed057456ce8a3ee3f48d12eec09229f560f3643b9f275653"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "malloc_buf"
@@ -6229,16 +6159,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "prettyplease"
-version = "0.2.37"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
-dependencies = [
- "proc-macro2",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "primeorder"
 version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6362,7 +6282,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -6974,7 +6894,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
  "aws-lc-rs",
- "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -7495,12 +7414,6 @@ name = "shell-words"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc6fe69c597f9c37bfeeeeeb33da3530379845f10be461a66d16d03eca2ded77"
-
-[[package]]
-name = "shlex"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "shlex"
@@ -9026,22 +8939,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
-name = "ureq"
-version = "2.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d"
-dependencies = [
- "base64 0.22.1",
- "flate2",
- "log",
- "once_cell",
- "rustls",
- "rustls-pki-types",
- "url",
- "webpki-roots 0.26.11",
-]
-
-[[package]]
 name = "url"
 version = "2.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9165,7 +9062,7 @@ version = "1.0.4+wasi-0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
 dependencies = [
- "wit-bindgen 0.57.1",
+ "wit-bindgen",
 ]
 
 [[package]]
@@ -9303,6 +9200,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasmnest-app-update"
+version = "0.0.1"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "wasmnest-audio-engine"
 version = "0.0.1"
 dependencies = [
@@ -9315,7 +9222,30 @@ dependencies = [
  "uuid",
  "wasmnest-host-kit",
  "wasmtime",
- "wit-bindgen 0.60.0",
+]
+
+[[package]]
+name = "wasmnest-base"
+version = "0.0.1"
+dependencies = [
+ "actix-cors",
+ "actix-service",
+ "actix-web",
+ "anyhow",
+ "async-trait",
+ "flume",
+ "futures-util",
+ "local-ip-address",
+ "mdns-sd",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tauri",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "wasmnest-contract",
 ]
 
 [[package]]
@@ -9333,7 +9263,6 @@ dependencies = [
  "rand 0.8.8",
  "rsa",
  "serde",
- "serde_json",
  "sha2 0.10.9",
  "thiserror 1.0.69",
  "x25519-dalek 2.0.1",
@@ -9390,20 +9319,22 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "wasmnest-app-update",
  "wasmnest-audio-engine",
+ "wasmnest-base",
  "wasmnest-crypto-engine",
  "wasmnest-discovery-engine",
  "wasmnest-host-kit",
- "wasmnest-link-crypto",
+ "wasmnest-host-sqlite",
+ "wasmnest-plugin-archive",
  "wasmnest-pty-engine",
- "wasmnest-server-base",
  "wasmnest-server-browser",
- "wasmnest-server-core",
  "wasmnest-server-http",
+ "wasmnest-server-link-crypto",
  "wasmnest-server-peer-net",
  "wasmnest-server-websocket",
- "wasmnest-stt-engine",
  "wasmnest-wasm-core",
+ "wasmnest-ws-client-engine",
  "wasmtime",
  "webkit2gtk",
  "windows-sys 0.61.2",
@@ -9425,14 +9356,12 @@ dependencies = [
  "uuid",
  "wasmnest-host-kit",
  "wasmtime",
- "wit-bindgen 0.60.0",
 ]
 
 [[package]]
 name = "wasmnest-host-api-core"
 version = "0.0.1"
 dependencies = [
- "rusqlite",
  "serde_json",
  "tracing",
  "wasmnest-contract",
@@ -9450,18 +9379,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "wasmnest-link-crypto"
+name = "wasmnest-host-sqlite"
 version = "0.0.1"
 dependencies = [
- "aes-gcm",
- "base64 0.22.1",
- "hkdf 0.12.4",
- "rand_core 0.6.4",
+ "chrono",
+ "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "thiserror 1.0.69",
- "x25519-dalek 2.0.1",
+ "tracing",
+ "wasmnest-base",
+ "wasmnest-host-api-core",
 ]
 
 [[package]]
@@ -9473,7 +9400,6 @@ dependencies = [
  "hex",
  "libp2p",
  "libp2p-stream",
- "rand 0.10.3",
  "sha2 0.10.9",
  "thiserror 1.0.69",
  "tokio",
@@ -9512,6 +9438,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasmnest-plugin-archive"
+version = "0.0.1"
+dependencies = [
+ "wasmnest-host-api-core",
+ "zip",
+]
+
+[[package]]
 name = "wasmnest-pty-engine"
 version = "0.0.1"
 dependencies = [
@@ -9524,31 +9458,9 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "wasmnest-base",
  "wasmnest-host-kit",
- "wasmnest-server-base",
  "wasmtime",
- "wit-bindgen 0.60.0",
-]
-
-[[package]]
-name = "wasmnest-server-base"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "async-trait",
- "flume",
- "futures-util",
- "local-ip-address",
- "mdns-sd",
- "rand 0.8.8",
- "serde",
- "serde_json",
- "sysinfo",
- "tauri",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "wasmnest-contract",
 ]
 
 [[package]]
@@ -9562,27 +9474,6 @@ dependencies = [
  "url",
  "wasmnest-host-kit",
  "wasmtime",
- "wit-bindgen 0.60.0",
-]
-
-[[package]]
-name = "wasmnest-server-core"
-version = "0.0.1"
-dependencies = [
- "actix-cors",
- "actix-service",
- "actix-web",
- "base64 0.22.1",
- "chrono",
- "hex",
- "rusqlite",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "wasmnest-crypto-engine",
- "wasmnest-link-crypto",
- "wasmnest-server-base",
 ]
 
 [[package]]
@@ -9601,11 +9492,31 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "wasmnest-base",
  "wasmnest-host-kit",
- "wasmnest-server-base",
- "wasmnest-server-core",
+ "wasmnest-server-link-crypto",
  "wasmtime",
- "wit-bindgen 0.60.0",
+]
+
+[[package]]
+name = "wasmnest-server-link-crypto"
+version = "0.0.1"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "chrono",
+ "hex",
+ "hkdf 0.12.4",
+ "rand_core 0.6.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "tracing",
+ "wasmnest-base",
+ "wasmnest-crypto-engine",
+ "x25519-dalek 2.0.1",
 ]
 
 [[package]]
@@ -9622,7 +9533,6 @@ dependencies = [
  "hkdf 0.12.4",
  "if-addrs",
  "inventory",
- "local-ip-address",
  "mdns-sd",
  "rand_core 0.6.4",
  "serde",
@@ -9633,11 +9543,10 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+ "wasmnest-base",
  "wasmnest-host-kit",
  "wasmnest-p2p-engine",
- "wasmnest-server-base",
  "wasmtime",
- "wit-bindgen 0.60.0",
  "x25519-dalek 2.0.1",
 ]
 
@@ -9650,37 +9559,15 @@ dependencies = [
  "actix-web-actors",
  "async-trait",
  "chrono",
- "futures-util",
  "inventory",
  "serde",
  "serde_json",
  "tokio",
- "tokio-tungstenite",
  "tracing",
  "uuid",
+ "wasmnest-base",
  "wasmnest-host-kit",
- "wasmnest-server-base",
- "wasmnest-server-core",
- "wasmtime",
- "wit-bindgen 0.60.0",
-]
-
-[[package]]
-name = "wasmnest-stt-engine"
-version = "0.0.1"
-dependencies = [
- "inventory",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 1.0.69",
- "tracing",
- "ureq",
- "uuid",
- "wasmnest-host-kit",
- "wasmtime",
- "whisper-rs",
- "wit-bindgen 0.60.0",
+ "wasmnest-server-link-crypto",
 ]
 
 [[package]]
@@ -9689,42 +9576,45 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "async-trait",
- "base64 0.22.1",
  "chrono",
- "dbus",
  "dirs 6.0.0",
- "encoding_rs",
  "futures-util",
  "hex",
  "inventory",
  "libc",
- "notify",
  "rand 0.8.8",
  "regex",
- "reqwest 0.12.28",
- "rusqlite",
- "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tauri",
- "thiserror 1.0.69",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+ "uuid",
+ "wasmnest-app-update",
+ "wasmnest-base",
+ "wasmnest-contract",
+ "wasmnest-host-api-core",
+ "wasmnest-host-kit",
+ "wasmtime",
+ "wasmtime-wasi",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "wasmnest-ws-client-engine"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "serde",
+ "serde_json",
  "tokio",
  "tokio-tungstenite",
  "tracing",
  "uuid",
- "wasmnest-contract",
- "wasmnest-host-api-core",
- "wasmnest-host-kit",
- "wasmnest-server-base",
- "wasmnest-server-http",
- "wasmnest-server-peer-net",
- "wasmnest-server-websocket",
- "wasmtime",
- "wasmtime-wasi",
- "webkit2gtk",
- "windows-sys 0.61.2",
- "zip",
+ "wasmnest-base",
 ]
 
 [[package]]
@@ -9911,7 +9801,7 @@ dependencies = [
  "cranelift-frontend",
  "cranelift-native",
  "gimli",
- "itertools 0.14.0",
+ "itertools",
  "log",
  "object",
  "pulley-interpreter",
@@ -10224,24 +10114,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "webpki-roots"
-version = "0.26.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "521bc38abb08001b01866da9f51eb7c5d647a19260e00054a8c7fd5f9e57f7a9"
-dependencies = [
- "webpki-roots 1.0.12",
-]
-
-[[package]]
-name = "webpki-roots"
-version = "1.0.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
-dependencies = [
- "rustls-pki-types",
-]
-
-[[package]]
 name = "webview2-com"
 version = "0.39.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10280,28 +10152,6 @@ name = "weezl"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
-
-[[package]]
-name = "whisper-rs"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2088172d00f936c348d6a72f488dc2660ab3f507263a195df308a3c2383229f6"
-dependencies = [
- "whisper-rs-sys",
-]
-
-[[package]]
-name = "whisper-rs-sys"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6986c0fe081241d391f09b9a071fbcbb59720c3563628c3c829057cf69f2a56f"
-dependencies = [
- "bindgen",
- "cfg-if",
- "cmake",
- "fs_extra",
- "semver",
-]
 
 [[package]]
 name = "widestring"
@@ -10970,59 +10820,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
-name = "wit-bindgen"
-version = "0.60.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a301904d6657d6364c758d869e5389d05d393b16d5b65db60b4f03cbe71bb80d"
-dependencies = [
- "bitflags 2.13.2",
- "wit-bindgen-rust-macro",
-]
-
-[[package]]
-name = "wit-bindgen-core"
-version = "0.60.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48521bb96e56cbb9e031ad306c80dc20e89e69e49ada02781ee06f60fbcb545f"
-dependencies = [
- "anyhow",
- "heck 0.5.0",
- "wit-parser",
-]
-
-[[package]]
-name = "wit-bindgen-rust"
-version = "0.60.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3df3fe9b9a0066f82fd0c2f07f79d0ffc0f85c53fa5f998516d8722712479042"
-dependencies = [
- "anyhow",
- "heck 0.5.0",
- "indexmap 2.14.2",
- "prettyplease",
- "syn 2.0.119",
- "wasm-metadata",
- "wit-bindgen-core",
- "wit-component",
-]
-
-[[package]]
-name = "wit-bindgen-rust-macro"
-version = "0.60.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d689c4bc9d6af067c651cfba444766343c9a4bdef15fad1e2efab95c0c277af0"
-dependencies = [
- "anyhow",
- "macro-string",
- "prettyplease",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "wit-bindgen-core",
- "wit-bindgen-rust",
-]
-
-[[package]]
 name = "wit-component"
 version = "0.254.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11615,4 +11412,4 @@ dependencies = [
 
 [[patch.unused]]
 name = "wasmnest-plugin-api"
-version = "0.0.3"
+version = "0.0.4"

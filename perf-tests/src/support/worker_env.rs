@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use wasmnest_desktop_lib::wasm_core::PluginHost;
-use wasmnest_wasm_core::manager::worker::WorkerStats;
+use wasmnest_wasm_core::exec::worker::WorkerStats;
 
 /// 主实例插件 id（发压方 1）
 pub const MAIN_ID: &str = "com.wasmnest.worker-bench";
@@ -227,7 +227,7 @@ pub async fn build_env(full: bool) -> anyhow::Result<WorkerBenchEnv> {
         &temp_root,
         &plugins_dir,
         Vec::new(),
-        wasmnest_wasm_core::manager::runtime::AbiPolicy::UNCONSTRAINED,
+        wasmnest_wasm_core::runtime::AbiPolicy::UNCONSTRAINED,
     )
     .await?;
     let host = assembled.host;

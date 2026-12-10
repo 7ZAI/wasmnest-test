@@ -77,7 +77,7 @@ worker 是插件的私属子资源，生命周期与调用路径如下（能力�
 | 调度器 / 队列 / 并发位 | `wasmnest-lib/wasmnest-wasm-core/src/manager/worker.rs` |
 | WIT 契约（submit / events-worker） | `wasmnest-wasm-core/wit/core.wit` |
 | worker world（`run`） | `wasmnest-wasm-core/wit/worker.wit` |
-| 调度常量 | `wasmnest-server-base/src/constants.rs`（队列 64、单插件 4、全局 8、1 MiB） |
+| 调度常量 | `wasmnest-base/src/constants.rs`（队列 64、单插件 4、全局 8、1 MiB） |
 | 测试夹具 | `wasmnest-wasm-core/fixtures/worker-main`、`fixtures/worker-guest` |
 | 本报告 harness | `perf-tests/src/modules/worker.rs`、`perf-tests/src/support/worker_env.rs` |
 

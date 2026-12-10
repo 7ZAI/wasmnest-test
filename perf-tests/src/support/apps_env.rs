@@ -96,10 +96,7 @@ impl AppsEnv {
     }
 
     pub fn ensure_active(&self, id: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.is_active(id),
-            "应用 {id} 未成功激活（见 H1 激活记录）"
-        );
+        anyhow::ensure!(self.is_active(id), "应用 {id} 未成功激活（见 H1 激活记录）");
         Ok(())
     }
 
@@ -162,10 +159,7 @@ pub async fn build() -> anyhow::Result<AppsEnv> {
     let activation = activate_all(&host).await;
 
     // 会话数据必须在激活之后写入：ai-chatbox 的数据根在 activate 期才解析并缓存
-    if activation
-        .iter()
-        .any(|r| r.id == AI_CHATBOX && r.ok)
-    {
+    if activation.iter().any(|r| r.id == AI_CHATBOX && r.ok) {
         seed_chat_data(&host).await?;
     } else {
         println!("[apps] ai-chatbox 未激活：跳过会话数据预置（相关场景将失败）");
@@ -173,11 +167,7 @@ pub async fn build() -> anyhow::Result<AppsEnv> {
 
     Ok(AppsEnv {
         host,
-        active: activation
-            .iter()
-            .filter(|r| r.ok)
-            .map(|r| r.id)
-            .collect(),
+        active: activation.iter().filter(|r| r.ok).map(|r| r.id).collect(),
         activation,
         rss_before_bytes,
         rss_before_activation_bytes,
@@ -193,7 +183,13 @@ async fn seed_fs_grant(
     db: &Arc<std::sync::Mutex<wasmnest_desktop_lib::db::Database>>,
     home: &Path,
 ) -> anyhow::Result<()> {
-    let storage = PluginStorage::new(db.clone());
+    let storage = wasmnest_desktop_lib::wasm_core::storage::PluginStorage::from_ports(
+        std::sync::Arc::new(wasmnest_desktop_lib::db::SqliteKvRepository::new(
+            db.clone(),
+        )),
+        std::sync::Arc::new(wasmnest_desktop_lib::db::SqliteAuthLedger::new(db.clone())),
+    );
+    let storage = std::sync::Arc::new(storage);
     let chatbox_dir = home.join(".wasmnest/ai-chatbox");
     std::fs::create_dir_all(&chatbox_dir)?;
     storage
