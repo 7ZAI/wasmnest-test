@@ -20,12 +20,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use wasmnest_server_peer_net::{
-    pull_shared_file, send_batch, CancelToken, NodeIdentity, OutgoingFile, PauseCmd, PauseSlot,
-    PeerNetNode, PeerNetNodeConfig, ReceivePolicy, SharedDirHandler, SharedDirRoot, SharedDirStore,
-    StaticPeerRecord, TerminalState, TransferConfig, TransferEvent, TrustEvent,
-};
 use tokio::sync::mpsc;
+use wasmnest_server_peer_net::{
+    pull_shared_file, send_batch, CancelToken, NodeIdentity, OutgoingFile, PauseCmd, PauseSlot, PeerNetNode,
+    PeerNetNodeConfig, ReceivePolicy, SharedDirHandler, SharedDirRoot, SharedDirStore, StaticPeerRecord, TerminalState,
+    TransferConfig, TransferEvent, TrustEvent,
+};
 
 const MIB: usize = 1024 * 1024;
 
@@ -79,10 +79,7 @@ struct NodeBHandles {
 
 /// 起双节点：两端均按生产装配挂 [`SharedDirHandler`]（B 带共享目录注册表）。
 /// 双方首连闸门自动接受（信任语义由 harness 套件覆盖，本套件只测数据面）。
-async fn spawn_pair(
-    store_b: Arc<SharedDirStore>,
-    downloads_b: PathBuf,
-) -> (TestNode, TestNode, NodeBHandles) {
+async fn spawn_pair(store_b: Arc<SharedDirStore>, downloads_b: PathBuf) -> (TestNode, TestNode, NodeBHandles) {
     let dir_a = tempfile::tempdir().expect("tempdir A");
     let dir_b = tempfile::tempdir().expect("tempdir B");
     let identity_a = NodeIdentity::load_or_create(dir_a.path()).expect("identity A");
@@ -94,8 +91,7 @@ async fn spawn_pair(
     let addr_a = listener_a.local_addr().expect("addr A");
     let addr_b = listener_b.local_addr().expect("addr B");
 
-    let trust_a =
-        Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_a.path()).expect("trust A"));
+    let trust_a = Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_a.path()).expect("trust A"));
     let node_a = PeerNetNode::new(PeerNetNodeConfig {
         bind_addr: addr_a,
         identity: identity_a,
@@ -107,8 +103,7 @@ async fn spawn_pair(
     .expect("construct node A")
     .with_trust_store(trust_a);
 
-    let trust_b =
-        Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_b.path()).expect("trust B"));
+    let trust_b = Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_b.path()).expect("trust B"));
     let node_b = PeerNetNode::new(PeerNetNodeConfig {
         bind_addr: addr_b,
         identity: identity_b,
@@ -135,6 +130,7 @@ async fn spawn_pair(
         TransferConfig::default(),
         tx_a,
         serve_tx_a,
+        Arc::new(std::sync::Mutex::new(None)),
     );
 
     // B（接收/供流方）：真实共享注册表 + 自动放行策略
@@ -150,6 +146,7 @@ async fn spawn_pair(
         },
         tx_b,
         serve_tx_b,
+        Arc::new(std::sync::Mutex::new(None)),
     ));
 
     let (gate_tx_a, gate_rx_a) = mpsc::channel(16);
@@ -218,9 +215,7 @@ async fn wait_progress(events: &mut mpsc::Receiver<TransferEvent>, at_least: u64
             .expect("progress event within watchdog")
             .expect("channel alive while transferring");
         match event {
-            TransferEvent::Progress { transferred, .. } if transferred >= at_least => {
-                return transferred
-            }
+            TransferEvent::Progress { transferred, .. } if transferred >= at_least => return transferred,
             TransferEvent::Terminal { state, .. } => {
                 panic!("transfer terminated before {at_least} bytes: {state:?}")
             }
@@ -324,11 +319,7 @@ async fn assert_no_terminal(events: &mut mpsc::Receiver<TransferEvent>, window: 
 async fn push_receiver_pause_stops_sender_and_resume_completes() {
     let total = 8 * MIB;
     let downloads = tempfile::tempdir().expect("downloads tempdir");
-    let (a, b, mut hb) = spawn_pair(
-        Arc::new(SharedDirStore::in_memory()),
-        downloads.path().into(),
-    )
-    .await;
+    let (a, b, mut hb) = spawn_pair(Arc::new(SharedDirStore::in_memory()), downloads.path().into()).await;
     let (source, content) = make_source_file(a.dir.path(), "push-pause.bin", total);
     let conn = dial_trusted(&a, &b).await;
     let batch_id = "push-recv-pause-1";
@@ -389,11 +380,7 @@ async fn push_receiver_pause_stops_sender_and_resume_completes() {
 async fn push_sender_pause_syncs_receiver_task_and_resume_completes() {
     let total = 8 * MIB;
     let downloads = tempfile::tempdir().expect("downloads tempdir");
-    let (a, b, mut hb) = spawn_pair(
-        Arc::new(SharedDirStore::in_memory()),
-        downloads.path().into(),
-    )
-    .await;
+    let (a, b, mut hb) = spawn_pair(Arc::new(SharedDirStore::in_memory()), downloads.path().into()).await;
     let (source, content) = make_source_file(a.dir.path(), "push-sender-pause.bin", total);
     let conn = dial_trusted(&a, &b).await;
     let batch_id = "push-send-pause-1";
@@ -415,32 +402,17 @@ async fn push_sender_pause_syncs_receiver_task_and_resume_completes() {
     ));
 
     wait_progress(&mut hb.events, (total / 4) as u64).await;
-    assert!(
-        pause_slot.send(PauseCmd::Pause).await,
-        "暂停命令必须送达会话"
-    );
+    assert!(pause_slot.send(PauseCmd::Pause).await, "暂停命令必须送达会话");
     // 对端任务同步：接收侧抬发 Paused 事件（宿主置任务 paused）
-    wait_event(&mut hb.events, |e| {
-        matches!(e, TransferEvent::Paused { .. })
-    })
-    .await;
+    wait_event(&mut hb.events, |e| matches!(e, TransferEvent::Paused { .. })).await;
 
     let part = downloads.path().join(part_name(batch_id, 0));
     let stalled_at = wait_stream_stalled(&part).await;
     assert_no_terminal(&mut hb.events, Duration::from_millis(200)).await;
-    assert!(
-        stalled_at > 0 && stalled_at < total as u64,
-        "暂停点必须在传输中途"
-    );
+    assert!(stalled_at > 0 && stalled_at < total as u64, "暂停点必须在传输中途");
 
-    assert!(
-        pause_slot.send(PauseCmd::Resume).await,
-        "恢复命令必须送达会话"
-    );
-    wait_event(&mut hb.events, |e| {
-        matches!(e, TransferEvent::Resumed { .. })
-    })
-    .await;
+    assert!(pause_slot.send(PauseCmd::Resume).await, "恢复命令必须送达会话");
+    wait_event(&mut hb.events, |e| matches!(e, TransferEvent::Resumed { .. })).await;
     let state = sender.await.expect("sender join").expect("send session io");
     assert_eq!(state, TerminalState::Completed);
     assert_eq!(
@@ -596,11 +568,7 @@ async fn pull_serve_side_cancel_interrupts_puller_and_keeps_partial() {
 
     // 拉取方：对端取消 + .part 保留（断点真源）
     let state = puller.await.expect("puller join").expect("pull session io");
-    assert_eq!(
-        state,
-        TerminalState::Cancelled { by_peer: true },
-        "拉取方终态"
-    );
+    assert_eq!(state, TerminalState::Cancelled { by_peer: true }, "拉取方终态");
     let part = downloads_a.path().join(part_name(batch_id, 0));
     let partial = part_len(&part);
     assert!(

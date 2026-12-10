@@ -27,20 +27,16 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use wasmnest_mobile_lib::auth::http::{AuthHttpClient, DeviceAuthContext};
 use common::desktop_ctx;
 use common::mobile_ctx;
 use common::mobile_plugin::MobilePluginWorld;
+use wasmnest_mobile_lib::auth::http::{AuthHttpClient, DeviceAuthContext};
 
 /// 中心侧 `auth-grant` 互调（`method` = 注册的认证方式，`params` = 该方式入参）
 ///
 /// api 声明为双参 `(method, params)` → SDK 宏按元组反序列化，故 params 传**数组**。
 async fn auth_grant(method: &str, params: serde_json::Value) -> serde_json::Value {
-    desktop_ctx::plugin_api_call(
-        "com.wasmnest.bedcode.auth-grant",
-        serde_json::json!([method, params]),
-    )
-    .await
+    desktop_ctx::plugin_api_call("com.wasmnest.bedcode.auth-grant", serde_json::json!([method, params])).await
 }
 
 #[ignore = "单进程 rig 装不下「两端宿主域实现」：`inventory` 是进程级注册，桌面与移动对 host-http/websocket 等端差异域各有一份实现，后装者必然冲突（现由 `HostModule::fallback` 让位）；本场景驱动的是**移动真插件**，在双链进程里只能用「桌面侧实现」，而桌面网络授权在无头环境（无 AppHandle 弹窗）一律拒绝 → 会话 HTTP 面不可用。
@@ -142,10 +138,7 @@ async fn key_rotation_keeps_previous_token_usable_from_mobile() {
     let outputs = Arc::new(mobile_ctx::OutputRecorder::default());
     world.page_subscribe(&session_id, mobile_ctx::output_channel(outputs.clone()));
     world
-        .invoke(
-            "bedcode.subscribe",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.subscribe", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("S-005 subscribe 可调用");
     world.wait_live(&session_id).await;
@@ -161,17 +154,11 @@ async fn key_rotation_keeps_previous_token_usable_from_mobile() {
 
     // ==================== 收尾 ====================
     world
-        .invoke(
-            "bedcode.stop-session",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.stop-session", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("收尾停止会话命令可调用");
     world
-        .invoke(
-            "bedcode.remove",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.remove", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("收尾移除链路命令可调用");
     tokio::time::sleep(Duration::from_millis(200)).await;

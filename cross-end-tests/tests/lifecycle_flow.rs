@@ -86,10 +86,7 @@ async fn plugin_deactivation_is_visible_to_the_mobile_side() {
 
     world.page_subscribe(&session_id, mobile_ctx::output_channel(outputs.clone()));
     world
-        .invoke(
-            "bedcode.subscribe",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.subscribe", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("L-001 subscribe 可调用");
     world.wait_live(&session_id).await;
@@ -161,10 +158,7 @@ async fn plugin_deactivation_is_visible_to_the_mobile_side() {
         .to_string();
     world.page_subscribe(&session2, mobile_ctx::output_channel(outputs.clone()));
     world
-        .invoke(
-            "bedcode.subscribe",
-            serde_json::json!({ "sessionId": session2 }),
-        )
+        .invoke("bedcode.subscribe", serde_json::json!({ "sessionId": session2 }))
         .await
         .expect("L-004 重新订阅可调用");
     world.wait_live(&session2).await;

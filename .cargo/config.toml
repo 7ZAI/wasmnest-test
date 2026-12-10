@@ -91,23 +91,25 @@ linker = "rust-lld"
 # 外部工程消费——path 依赖会让 crate 不可发布）。
 #
 # 本测试容器仓必须**同款指回**兄弟目录 `../wasmnest-lib/*`：本仓自己经 path 依赖
-# 消费能力 crate（`wasmnest-server-base` / `wasmnest-server-websocket` /
-# `wasmnest-server-core` / `wasmnest-discovery-engine` / `wasmnest-wasm-core` /
-# `wasmnest-host-kit`），若不 patch，依赖图里会同时存在「git tag 那份」与
-# 「path 那份」两个副本 —— 类型同一性断裂（例：`ports::get()` 在测试侧与在
-# 桌面宿主侧指向两个不同的单例 ⇒ 端口面判空 ⇒ 七个场景同时 404，
+# 消费能力 crate（`wasmnest-server-websocket` / `wasmnest-discovery-engine` /
+# `wasmnest-wasm-core` / `wasmnest-host-kit`），若不 patch，依赖图里会同时存在
+# 「git tag 那份」与「path 那份」两个副本 —— 类型同一性断裂（例：`ports::get()`
+# 在测试侧与在桌面宿主侧指向两个不同的单例 ⇒ 端口面判空 ⇒ 七个场景同时 404，
 # 症状看起来像协议 bug）。
 #
 # 与平台仓根 `.cargo/config.toml` 的同名 patch 同款（patch 不进发布包）。
 # 版本须与 tag 内各 crate 的 manifest 对齐（不匹配时 cargo fail-visible）。
+#
+# **两条已随能力仓归并失效，2026-12-10 删除**：`wasmnest-server-base` 已改名
+# `wasmnest-base`、`wasmnest-server-core` 已并入 `wasmnest-base`——patch 指向
+# 不存在的路径会让 cargo 在解析阶段直接失败（本仓全部编译被挡）。本仓经 path
+# 依赖消费 `wasmnest-base`（`cross-end-tests/Cargo.toml`），无需 patch。
 [patch."https://github.com/7ZAI/wasmnest-lib"]
-wasmnest-server-base = { path = "../wasmnest-lib/wasmnest-server-base" }
 wasmnest-host-kit = { path = "../wasmnest-lib/wasmnest-host-kit" }
 wasmnest-wasm-core = { path = "../wasmnest-lib/wasmnest-wasm-core" }
 wasmnest-pty-engine = { path = "../wasmnest-lib/wasmnest-pty-engine" }
 wasmnest-discovery-engine = { path = "../wasmnest-lib/wasmnest-discovery-engine" }
 wasmnest-crypto-engine = { path = "../wasmnest-lib/wasmnest-crypto-engine" }
-wasmnest-server-core = { path = "../wasmnest-lib/wasmnest-server-core" }
 wasmnest-server-http = { path = "../wasmnest-lib/wasmnest-server-http" }
 wasmnest-server-websocket = { path = "../wasmnest-lib/wasmnest-server-websocket" }
 wasmnest-server-peer-net = { path = "../wasmnest-lib/wasmnest-server-peer-net" }

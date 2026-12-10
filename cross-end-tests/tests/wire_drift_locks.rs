@@ -3,9 +3,9 @@
 //!
 //! ## 为什么锁在跨端测试仓、副本在能力仓
 //!
-//! 九个机制 crate（`wasmnest-server-base` / `-server-http` / `-server-websocket` /
+//! 八个机制 crate（`wasmnest-base` / `-server-http` / `-server-websocket` /
 //! `-server-peer-net` / `-discovery-engine` / `-pty-engine`；能力域接线批新增
-//! `-server-browser` / `-audio-engine` / `-stt-engine`）与移动侧
+//! `-server-browser` / `-audio-engine`）与移动侧
 //! `wasmnest-ws-client-engine` 在「能力域脱绑」时把桌面 / 移动 SDK 的 wire 词汇
 //! **自持为副本**，以免能力仓反向依赖端 SDK。副本与 SDK 原版的漂移是静默形态
 //! （编译过、测试绿、运行期行为悄悄分叉），故以**源文件逐字比对**钉死：任一侧
@@ -120,7 +120,7 @@ fn has_line(source: &str, needle: &str) -> bool {
     source.lines().any(|l| l.trim() == needle)
 }
 
-// ==================== wasmnest-server-base（能力域脱绑 P5） ====================
+// ==================== wasmnest-base（能力域脱绑 P5） ====================
 
 mod server_base {
     use super::*;
@@ -132,7 +132,7 @@ mod server_base {
     #[test]
     fn bus_message_copy_matches_sdk() {
         let sdk = desktop_sdk_src("lib.rs");
-        let local = local_wire("wasmnest-server-base");
+        let local = local_wire("wasmnest-base");
         for prefix in [
             "#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]",
             "pub struct BusMessage {",
@@ -255,10 +255,7 @@ mod server_websocket {
     fn permission_ws_copy_matches_sdk() {
         let sdk = desktop_sdk_src("permission.rs");
         let local = local_wire("wasmnest-server-websocket");
-        for prefix in [
-            "pub const PERMISSION_WS_CLIENT",
-            "pub const PERMISSION_WS_SERVER",
-        ] {
+        for prefix in ["pub const PERMISSION_WS_CLIENT", "pub const PERMISSION_WS_SERVER"] {
             let sdk_line = extract_line(&sdk, prefix);
             let local_line = extract_line(&local, prefix);
             assert_eq!(
@@ -302,7 +299,7 @@ mod abi_form {
     /// 比对钉死常量行。
     #[test]
     fn form_component_value_matches_core_truth() {
-        let core = lib_file("wasmnest-wasm-core", "src/manager/runtime.rs");
+        let core = lib_file("wasmnest-wasm-core", "src/runtime.rs");
         let sdk = desktop_sdk_src("form.rs");
         let core_line = extract_line(&core, "pub const FORM_COMPONENT: u32 =");
         let sdk_line = extract_line(&sdk, "pub const FORM_COMPONENT: u32 =");
@@ -501,35 +498,7 @@ mod audio_engine {
     fn permission_audio_copy_matches_sdk() {
         let sdk = desktop_sdk_src("permission.rs");
         let local = local_wire("wasmnest-audio-engine");
-        for prefix in [
-            "pub const PERMISSION_AUDIO_CAPTURE",
-            "pub const PERMISSION_AUDIO_IO",
-        ] {
-            let sdk_line = extract_line(&sdk, prefix);
-            let local_line = extract_line(&local, prefix);
-            assert_eq!(
-                sdk_line, local_line,
-                "{prefix} 自持副本与桌面 SDK 原版漂移——能力域接线批：双侧必须逐字一致"
-            );
-        }
-    }
-}
-
-// ==================== wasmnest-stt-engine（能力域接线批） ====================
-
-mod stt_engine {
-    use super::*;
-
-    /// [`PERMISSION_STT_INFER`] / [`PERMISSION_STT_MODEL`] 与 SDK `permission.rs`
-    /// 逐字一致（能力域 v1 无事件面，故只锁权限位两行）
-    #[test]
-    fn permission_stt_copy_matches_sdk() {
-        let sdk = desktop_sdk_src("permission.rs");
-        let local = local_wire("wasmnest-stt-engine");
-        for prefix in [
-            "pub const PERMISSION_STT_INFER",
-            "pub const PERMISSION_STT_MODEL",
-        ] {
+        for prefix in ["pub const PERMISSION_AUDIO_CAPTURE", "pub const PERMISSION_AUDIO_IO"] {
             let sdk_line = extract_line(&sdk, prefix);
             let local_line = extract_line(&local, prefix);
             assert_eq!(
@@ -603,14 +572,8 @@ mod ws_client_engine {
             "pub const WS_FRAME_KIND_BINARY: u8 = 2;",
             "pub const WS_FRAME_HEADER_LEN: usize = 3;",
         ] {
-            assert!(
-                has_line(&sdk_ws, line),
-                "移动 SDK host/ws.rs 缺帧形状行：{line}"
-            );
-            assert!(
-                has_line(&local, line),
-                "本 crate wire.rs 缺帧形状行（漂移）：{line}"
-            );
+            assert!(has_line(&sdk_ws, line), "移动 SDK host/ws.rs 缺帧形状行：{line}");
+            assert!(has_line(&local, line), "本 crate wire.rs 缺帧形状行（漂移）：{line}");
         }
 
         // 权限字面量：拒绝文案与 manifest 声明词汇共同引用它

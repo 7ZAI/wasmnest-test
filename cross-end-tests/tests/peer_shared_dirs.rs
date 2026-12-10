@@ -18,13 +18,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use wasmnest_server_peer_net::{
-    browse_shared_dir, list_shared_roots, CancelToken, DirEntry, NodeIdentity, PeerNetError,
-    PeerNetNode, PeerNetNodeConfig, RejectReason, SeqReader, SharedDirHandler, SharedDirRoot,
-    SharedSafAccess, SharedDirStore, TerminalState, TransferConfig, TransferEvent,
-    TransferFrame, TrustEvent, pull_shared_file, resolve_rel_path,
-};
 use tokio::sync::mpsc;
+use wasmnest_server_peer_net::{
+    browse_shared_dir, list_shared_roots, pull_shared_file, resolve_rel_path, CancelToken, DirEntry, NodeIdentity,
+    PeerNetError, PeerNetNode, PeerNetNodeConfig, RejectReason, SeqReader, SharedDirHandler, SharedDirRoot,
+    SharedDirStore, SharedSafAccess, TerminalState, TransferConfig, TransferEvent, TransferFrame, TrustEvent,
+};
 
 /// 单次拨号看门狗（harness 同款）
 const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -85,8 +84,7 @@ async fn spawn_pair(
     let addr_a = listener_a.local_addr().expect("addr A");
     let addr_b = listener_b.local_addr().expect("addr B");
 
-    let trust_a =
-        Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_a.path()).expect("trust A"));
+    let trust_a = Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_a.path()).expect("trust A"));
     let node_a = PeerNetNode::new(PeerNetNodeConfig {
         bind_addr: addr_a,
         identity: identity_a,
@@ -98,8 +96,7 @@ async fn spawn_pair(
     .expect("construct node A")
     .with_trust_store(trust_a);
 
-    let trust_b =
-        Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_b.path()).expect("trust B"));
+    let trust_b = Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_b.path()).expect("trust B"));
     let node_b = PeerNetNode::new(PeerNetNodeConfig {
         bind_addr: addr_b,
         identity: identity_b,
@@ -125,7 +122,14 @@ async fn spawn_pair(
     let (tx_b, rx_b) = mpsc::channel(256);
     // 服务侧拉取记账通道（双端记账）：测试无消费方，丢弃即可
     let (serve_tx_b, _serve_rx_b) = mpsc::channel(64);
-    let handler_b = SharedDirHandler::new(store_b, saf_b, config_b, tx_b, serve_tx_b);
+    let handler_b = SharedDirHandler::new(
+        store_b,
+        saf_b,
+        config_b,
+        tx_b,
+        serve_tx_b,
+        Arc::new(std::sync::Mutex::new(None)),
+    );
 
     let (gate_tx_a, gate_rx_a) = mpsc::channel(16);
     let (gate_tx_b, gate_rx_b) = mpsc::channel(16);
@@ -148,11 +152,7 @@ async fn spawn_pair(
         running: running_b,
         gate_task: tokio::spawn(drive_gate_auto_accept(gate_rx_b)),
     };
-    (
-        a,
-        b,
-        ShareHandles { events: rx_b },
-    )
+    (a, b, ShareHandles { events: rx_b })
 }
 
 async fn dial_trusted(a: &TestNode, b: &TestNode) -> wasmnest_server_peer_net::Connection {
@@ -203,8 +203,7 @@ async fn fs_root_browse_lists_sorted_and_pull_lands_identical_content() {
     // ---- 暴露端素材：根下 docs/（目录）、a.txt、b.txt —— 排序断言素材 ----
     let shared_root = tempfile::tempdir().expect("shared root tempdir");
     std::fs::create_dir_all(shared_root.path().join("docs")).expect("mkdir docs");
-    let (_, docs_content) =
-        make_source_file(&shared_root.path().join("docs"), "inner.md", 16 * KIB);
+    let (_, docs_content) = make_source_file(&shared_root.path().join("docs"), "inner.md", 16 * KIB);
     let (_, a_content) = make_source_file(shared_root.path(), "a.txt", 96 * KIB);
     let (_, _) = make_source_file(shared_root.path(), "b.txt", 4 * KIB);
 
@@ -237,7 +236,10 @@ async fn fs_root_browse_lists_sorted_and_pull_lands_identical_content() {
     // ---- 下钻子目录（新连接；单连接单请求）----
     let conn = dial_trusted(&a, &b).await;
     let sub = browse_shared_dir(conn, &entry.id, "docs").await.expect("browse docs");
-    assert_eq!(sub.entries, vec![DirEntry::new("inner.md", false, docs_content.len() as u64)]);
+    assert_eq!(
+        sub.entries,
+        vec![DirEntry::new("inner.md", false, docs_content.len() as u64)]
+    );
 
     // ---- 拉取子目录文件：落入本机下载目录且内容一致、.part 已消耗 ----
     let downloads = a.dir.path().join("downloads");
@@ -303,11 +305,7 @@ impl FakeSaf {
 }
 
 impl SharedSafAccess for FakeSaf {
-    fn list_dir(
-        &self,
-        _tree_uri: &str,
-        rel: &str,
-    ) -> wasmnest_server_peer_net::base::Result<Vec<DirEntry>> {
+    fn list_dir(&self, _tree_uri: &str, rel: &str) -> wasmnest_server_peer_net::base::Result<Vec<DirEntry>> {
         let prefix = if rel.is_empty() {
             String::new()
         } else {
@@ -324,11 +322,7 @@ impl SharedSafAccess for FakeSaf {
         for name in self.files.keys() {
             if let Some(base) = name.strip_prefix(&prefix) {
                 if !base.contains('/') && !base.is_empty() {
-                    out.push(DirEntry::new(
-                        base.to_string(),
-                        false,
-                        self.files[name].len() as u64,
-                    ));
+                    out.push(DirEntry::new(base.to_string(), false, self.files[name].len() as u64));
                 }
             }
         }
@@ -388,8 +382,13 @@ async fn saf_root_flows_through_host_seam_for_browse_and_pull() {
 
     // ---- 经 SAF 缝列子目录 ----
     let conn = dial_trusted(&a, &b).await;
-    let listing = browse_shared_dir(conn, &entry.id, "reports").await.expect("browse saf subdir");
-    assert_eq!(listing.entries, vec![DirEntry::new("q3.bin", false, saf_content.len() as u64)]);
+    let listing = browse_shared_dir(conn, &entry.id, "reports")
+        .await
+        .expect("browse saf subdir");
+    assert_eq!(
+        listing.entries,
+        vec![DirEntry::new("q3.bin", false, saf_content.len() as u64)]
+    );
 
     // ---- 经 SAF 缝拉取（spawn_blocking 定位读路径）----
     let downloads = a.dir.path().join("downloads");
@@ -426,9 +425,7 @@ async fn saf_root_flows_through_host_seam_for_browse_and_pull() {
 #[tokio::test]
 async fn untrusted_dial_is_gated_before_any_share_session() {
     // 三节点组网：C 未被 B 预置接受决策
-    let mut dirs: Vec<tempfile::TempDir> = (0..3)
-        .map(|_| tempfile::tempdir().expect("tempdir"))
-        .collect();
+    let mut dirs: Vec<tempfile::TempDir> = (0..3).map(|_| tempfile::tempdir().expect("tempdir")).collect();
     let mut identities: Vec<NodeIdentity> = dirs
         .iter()
         .map(|d| NodeIdentity::load_or_create(d.path()).expect("identity"))
@@ -487,13 +484,13 @@ async fn untrusted_dial_is_gated_before_any_share_session() {
                 TransferConfig::default(),
                 tx,
                 serve_tx,
+                Arc::new(std::sync::Mutex::new(None)),
             );
             node.start_with_listener(listeners[i].try_clone().expect("clone"), gate_tx, Arc::new(handler))
                 .expect("start B")
         } else {
             let (_tx, _rx) = mpsc::channel(64);
-            let handler =
-                wasmnest_server_peer_net::TransferReceiveHandler::new(TransferConfig::default(), _tx);
+            let handler = wasmnest_server_peer_net::TransferReceiveHandler::new(TransferConfig::default(), _tx);
             node.start_with_listener(listeners[i].try_clone().expect("clone"), gate_tx, Arc::new(handler))
                 .expect("start node")
         };
@@ -537,7 +534,12 @@ async fn roots_listing_reports_registered_dirs_for_browse_addressing() {
     let store = Arc::new(SharedDirStore::in_memory());
     let dl_root = tempfile::tempdir().expect("dl root tempdir");
     let downloads = store
-        .add("downloads", SharedDirRoot::Fs { path: dl_root.path().to_path_buf() })
+        .add(
+            "downloads",
+            SharedDirRoot::Fs {
+                path: dl_root.path().to_path_buf(),
+            },
+        )
         .expect("register platform default dir");
     let entry = store
         .add(
@@ -561,8 +563,13 @@ async fn roots_listing_reports_registered_dirs_for_browse_addressing() {
 
     // ---- 以根清单给出的 id 下钻，寻址闭环 ----
     let conn = dial_trusted(&a, &b).await;
-    let listing = browse_shared_dir(conn, &roots[1].id, "").await.expect("browse via roots id");
-    assert_eq!(listing.entries, vec![DirEntry::new("root.txt", false, marker.len() as u64)]);
+    let listing = browse_shared_dir(conn, &roots[1].id, "")
+        .await
+        .expect("browse via roots id");
+    assert_eq!(
+        listing.entries,
+        vec![DirEntry::new("root.txt", false, marker.len() as u64)]
+    );
 }
 
 /// 越界/绝对路径的拉取请求被服务端以 not-found 拒绝；源目录零写入
@@ -597,8 +604,9 @@ async fn traversal_and_absolute_pull_requests_are_rejected_readonly() {
         .await
         .expect("send hostile pull request");
 
-        let reply =
-            wasmnest_server_peer_net::transfer::message::read_control(&mut conn).await.expect("reply");
+        let reply = wasmnest_server_peer_net::transfer::message::read_control(&mut conn)
+            .await
+            .expect("reply");
         match reply {
             TransferFrame::Decision {
                 accepted: false,
@@ -622,7 +630,10 @@ async fn traversal_and_absolute_pull_requests_are_rejected_readonly() {
         .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(remaining, vec!["keep.txt"]);
-    assert_eq!(std::fs::read(shared_root.path().join("keep.txt")).expect("intact"), secret);
+    assert_eq!(
+        std::fs::read(shared_root.path().join("keep.txt")).expect("intact"),
+        secret
+    );
 
     // 路径清洗纯函数与线协议行为同源
     assert!(resolve_rel_path("../escaped.txt").is_none());
@@ -721,8 +732,5 @@ async fn pull_pause_then_resume_serves_full_content() {
         content,
         "pulled content must be byte-identical after pause/resume"
     );
-    assert!(
-        source.exists(),
-        "shared source must be untouched by pull pause"
-    );
+    assert!(source.exists(), "shared source must be untouched by pull pause");
 }

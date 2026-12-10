@@ -24,7 +24,7 @@ use wasmnest_mobile_lib::plugin::terminal_stream::terminal_stream_gateway;
 use wasmnest_wasm_core::bus::{BusMessage, MessageDispatcher};
 use wasmnest_wasm_core::host_api::ports::{ConnectionEnginePort, PrimaryTarget};
 use wasmnest_wasm_core::host_api::WasmHostContext;
-use wasmnest_wasm_core::manager::runtime::{AbiPolicy, LoadedWasmPlugin, WasmRuntime};
+use wasmnest_wasm_core::runtime::{AbiPolicy, LoadedWasmPlugin, WasmRuntime};
 use wasmnest_wasm_core::test_support::{
     build_host_ctx_with, runtime_engine, setup_headless_runtime_with_config, MockPorts,
 };

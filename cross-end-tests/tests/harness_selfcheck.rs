@@ -18,9 +18,9 @@ mod common;
 
 use std::time::Duration;
 
-use wasmnest_server_base::ports;
 use common::desktop_ctx;
 use common::mobile_ctx;
+use wasmnest_base::ports;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cross_end_rig_is_wired_end_to_end() {

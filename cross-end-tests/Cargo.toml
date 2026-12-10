@@ -42,7 +42,7 @@ wasmnest-mobile-lib = { package = "wasmnest-mobile", path = "../../wasmnest/wasm
 # 「七个场景同时 404」那次实测的根因，必须有一条**不经过被测代码**的可观测判据。
 # 端口**装配**本身仍走宿主组合根 `server::composition::install_server_ports()`
 # （与 GUI bootstrap 同一函数），本依赖只让自检能验「装的是不是真端口面」。
-wasmnest-server-base = { package = "wasmnest-server-base", path = "../../wasmnest-lib/wasmnest-server-base" }
+wasmnest-base = { package = "wasmnest-base", path = "../../wasmnest-lib/wasmnest-base" }
 
 # peer 传输/共享目录集成场景（2026-10-22 peer-net-dissolve：原 `wasmnest-peer-net`
 # 底座拆分并入 `wasmnest-server-peer-net`，其自持集成测试（真实双节点 TLS 端到端）
@@ -58,9 +58,9 @@ wasmnest-server-websocket = { package = "wasmnest-server-websocket", path = "../
 
 # HTTP 代理面场景：headless 启动期**链路加密装配**（建身份 / 开主开关 /
 # 注册过滤器——GUI 侧由 `composition::init_link_crypto_at_startup` 经 AppHandle 做，
-# rig 无 AppHandle 故直调 core 的同名装配），以及**只读**加密计数器（证明信封真的
+# rig 无 AppHandle 故直调加密域的同名装配），以及**只读**加密计数器（证明信封真的
 # 加/解密过，不是“明文 200”恒真）。同样不参与任何应答生成。
-wasmnest-server-core = { package = "wasmnest-server-core", path = "../../wasmnest-lib/wasmnest-server-core" }
+wasmnest-server-link-crypto = { package = "wasmnest-server-link-crypto", path = "../../wasmnest-lib/wasmnest-server-link-crypto" }
 
 # mDNS 自播面真源（mdns-advertiser 迁移出宿主）：rig 与 GUI 同构地构造
 # `advertiser::MdnsAdvertiser`（宿主已零 mdns 残留，desktop_ctx 改直引本 crate）

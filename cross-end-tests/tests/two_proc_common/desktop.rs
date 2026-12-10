@@ -107,10 +107,7 @@ impl DesktopHarness {
             "桌面进程未就绪：{line:?}；stderr={}",
             harness.stderr_dump()
         );
-        harness.port = line["READY ".len()..]
-            .trim()
-            .parse()
-            .expect("READY 端口解析失败");
+        harness.port = line["READY ".len()..].trim().parse().expect("READY 端口解析失败");
         harness
     }
 
@@ -189,7 +186,10 @@ impl DesktopHarness {
                 return c.clone();
             }
             if Instant::now() >= deadline {
-                panic!("timed out waiting for {what}; clients={clients:#?}; stderr={}", self.stderr_dump());
+                panic!(
+                    "timed out waiting for {what}; clients={clients:#?}; stderr={}",
+                    self.stderr_dump()
+                );
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -209,13 +209,17 @@ impl DesktopHarness {
         let deadline = Instant::now() + WAIT_TIMEOUT;
         loop {
             let clients = self.ws_endpoint_clients(plugin_id, path).await;
-            if let Some(c) = clients.iter().find(|c| {
-                c["authenticated"] == true && c["clientId"].as_str() != Some(previous_client_id)
-            }) {
+            if let Some(c) = clients
+                .iter()
+                .find(|c| c["authenticated"] == true && c["clientId"].as_str() != Some(previous_client_id))
+            {
                 return c.clone();
             }
             if Instant::now() >= deadline {
-                panic!("timed out waiting for {what}; clients={clients:#?}; stderr={}", self.stderr_dump());
+                panic!(
+                    "timed out waiting for {what}; clients={clients:#?}; stderr={}",
+                    self.stderr_dump()
+                );
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -233,10 +237,14 @@ impl DesktopHarness {
         let deadline = Instant::now() + budget;
         loop {
             let clients = self.ws_endpoint_clients(plugin_id, path).await;
-            if let Some(c) = clients.iter().find(|c| {
-                c["authenticated"] == true && c["clientId"].as_str() != Some(known_client_id)
-            }) {
-                panic!("{what}：不该出现的重连真的发生了，新连接 = {c}；stderr={}", self.stderr_dump());
+            if let Some(c) = clients
+                .iter()
+                .find(|c| c["authenticated"] == true && c["clientId"].as_str() != Some(known_client_id))
+            {
+                panic!(
+                    "{what}：不该出现的重连真的发生了，新连接 = {c}；stderr={}",
+                    self.stderr_dump()
+                );
             }
             if Instant::now() >= deadline {
                 return;
@@ -277,7 +285,8 @@ impl DesktopHarness {
 
     /// 宿主 → 插件互调（播种插件侧数据的唯一路径；params = api 入参值本身）
     pub async fn plugin_api_call(&mut self, api: &str, params: Value) -> Value {
-        self.rpc("plugin-api-call", json!({ "api": api, "params": params })).await
+        self.rpc("plugin-api-call", json!({ "api": api, "params": params }))
+            .await
     }
 
     /// 链路加密计数器快照（只读）

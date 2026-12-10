@@ -42,9 +42,9 @@ mod common;
 
 use std::time::Duration;
 
-use wasmnest_mobile_lib::egress;
-use wasmnest_mobile_lib::commands::http_proxy::{cancel_pending, execute_proxy, HttpProxyRequest};
 use wasmnest_mobile_lib::commands::host_gate::CallerIdentity;
+use wasmnest_mobile_lib::commands::http_proxy::{cancel_pending, execute_proxy, HttpProxyRequest};
+use wasmnest_mobile_lib::egress;
 use wasmnest_mobile_lib::egress::ERROR_URL_NOT_DECLARED;
 use wasmnest_mobile_lib::system::error::AppError;
 
@@ -158,7 +158,7 @@ async fn mobile_http_proxy_surface_matches_real_desktop() {
                 None,
             ),
             None,
-        &CallerIdentity::Host,
+            &CallerIdentity::Host,
         )
         .await
         .expect_err("P-001a 未声明的桌面目标必须被 L1 拒绝"),
@@ -171,7 +171,7 @@ async fn mobile_http_proxy_surface_matches_real_desktop() {
         execute_proxy(
             desktop_request("p001b", "GET", "https://example.com/api/sessions", None),
             None,
-        &CallerIdentity::Host,
+            &CallerIdentity::Host,
         )
         .await
         .expect_err("P-001b desktop kind 不得放行 https"),
@@ -233,7 +233,9 @@ async fn mobile_http_proxy_surface_matches_real_desktop() {
 
     // ==================== P-002 JWT 注入 ====================
     let sessions = desktop_request("p002a", "GET", &format!("{base}/api/sessions"), None);
-    let ok = execute_proxy(sessions, None, &CallerIdentity::Host).await.expect("P-002a 有效 token 必须放行");
+    let ok = execute_proxy(sessions, None, &CallerIdentity::Host)
+        .await
+        .expect("P-002a 有效 token 必须放行");
     assert_eq!(ok.status, 200, "P-002a /api/sessions 应 200");
     let listed = envelope_ok(&ok.body_text, "P-002a /api/sessions");
     assert!(
@@ -496,7 +498,7 @@ async fn mobile_http_proxy_surface_matches_real_desktop() {
                     kind: Some("desktop".to_string()),
                 },
                 None,
-        &CallerIdentity::Host,
+                &CallerIdentity::Host,
             )
             .await
         })

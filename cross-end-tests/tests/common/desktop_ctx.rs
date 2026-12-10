@@ -21,9 +21,9 @@ use wasmnest_discovery_engine::advertiser::MdnsAdvertiser;
 use wasmnest_server_websocket::endpoint;
 use wasmnest_server_websocket::registry::{ClientSummary, WsSessionRegistry};
 // server-lib-split 票 03：内核组合入口 `server::core::app` 已下沉为
-// `wasmnest_server_core::app::serve`，宿主侧兼容面在 `server::composition`
+// `wasmnest_base::transport::serve_face`，宿主侧兼容面在 `server::composition`
 // （签名与拆分前一致，调用点不必改）
-use wasmnest_desktop_lib::server::composition::{install_server_ports, start_http_server};
+use wasmnest_desktop_lib::server::composition::{install_server_ports, start_http_server, start_websocket_server};
 use wasmnest_desktop_lib::system::app_context::{AppContext, AppContextBuilder};
 use wasmnest_desktop_lib::system::info::SystemInfo;
 use wasmnest_desktop_lib::wasm_core::PluginHost;
@@ -225,18 +225,18 @@ pub async fn enable_link_crypto_http() {
     let guard = AppContext::global().db().lock().expect("db lock");
     // `init_at_startup` 自身对身份失败只 error 日志 + 强制全关（fail-safe），
     // 因此这里必须核对快照真的开了，否则后续断言会在“全关但无报错”下假绿
-    wasmnest_server_core::link_crypto::init_at_startup(link_crypto_dir(), guard.conn());
+    wasmnest_server_link_crypto::init_at_startup(link_crypto_dir(), guard.conn());
     // 主开关 → 应用策略（2026-11-04 用户裁决：策略属于应用，宿主无开关、不设下限）：
     // 旧「enabled + 允许明文回落」的默认值等价于 `preferred`——对端支持就加密，
     // 不支持就放行明文（永不拒绝）
-    wasmnest_server_core::link_crypto::set_app_policy(
+    wasmnest_server_link_crypto::set_app_policy(
         SESSION_PLUGIN_ID,
-        wasmnest_server_core::link_crypto::EncryptionPolicy::Preferred,
+        wasmnest_server_link_crypto::EncryptionPolicy::Preferred,
     )
     .expect("设置 bedcode 链路加密策略为 preferred");
-    wasmnest_server_core::link_crypto::sync_registration();
+    wasmnest_server_link_crypto::sync_registration();
     assert!(
-        wasmnest_server_core::link_crypto::identity_parts().is_some(),
+        wasmnest_server_link_crypto::identity_parts().is_some(),
         "rig 链路加密身份未就绪（建身份失败会被 fail-safe 静默降级为全关）"
     );
 }
@@ -251,13 +251,13 @@ pub fn set_link_crypto_enabled(enabled: bool) {
     // 全部应用为 `off` 且无存量 WS 密文会话时，sync_registration 把过滤器摘出链——
     // 正是中间件 fail-visible 分支显性拒绝带协商头请求的形态（P-006）。
     let policy = if enabled {
-        wasmnest_server_core::link_crypto::EncryptionPolicy::Preferred
+        wasmnest_server_link_crypto::EncryptionPolicy::Preferred
     } else {
-        wasmnest_server_core::link_crypto::EncryptionPolicy::Off
+        wasmnest_server_link_crypto::EncryptionPolicy::Off
     };
-    wasmnest_server_core::link_crypto::set_app_policy(SESSION_PLUGIN_ID, policy)
+    wasmnest_server_link_crypto::set_app_policy(SESSION_PLUGIN_ID, policy)
         .unwrap_or_else(|e| panic!("设置 bedcode 链路加密策略失败: {e}"));
-    wasmnest_server_core::link_crypto::sync_registration();
+    wasmnest_server_link_crypto::sync_registration();
 }
 
 /// 桌面侧链路加密计数器快照（**只读**：加密帧数 / 解密失败数 / 响应取钥失败数）
@@ -266,7 +266,7 @@ pub fn set_link_crypto_enabled(enabled: bool) {
 /// **GET 空 body 协商不计数**（否则会高估加密吞吐）。故“有 body 的加密往返”
 /// 每趟 +2，是 P-003 的直接证据。
 pub fn link_crypto_counters() -> (u64, u64, u64) {
-    let m = wasmnest_server_base::metrics::MetricsCollector::global().sample(0, 0.0, 0);
+    let m = wasmnest_base::metrics::MetricsCollector::global().sample(0, 0.0, 0);
     (m.encrypted_frames, m.decrypt_failures, m.response_key_miss)
 }
 
@@ -313,25 +313,38 @@ async fn init_app_context_inner(activate_center: bool) {
         let user_dir = user_plugins_dir();
         std::fs::create_dir_all(&user_dir).expect("create temp user plugins dir failed");
 
+        let storage = std::sync::Arc::new(wasmnest_desktop_lib::wasm_core::storage::PluginStorage::from_ports(
+            std::sync::Arc::new(wasmnest_desktop_lib::db::SqliteKvRepository::new(db.clone())),
+            std::sync::Arc::new(wasmnest_desktop_lib::db::SqliteAuthLedger::new(db.clone())),
+        ));
+        let parts = wasmnest_desktop_lib::wasm_core::host_api::context::HostStorageParts {
+            storage,
+            settings: std::sync::Arc::new(wasmnest_desktop_lib::db::SqliteSettingsStore::new(db.clone())),
+            secrets: std::sync::Arc::new(wasmnest_desktop_lib::db::SqliteSecretsStore::new(db.clone())),
+            plugin_db_factory: std::sync::Arc::new(wasmnest_desktop_lib::db::SqlitePluginDbFactory::new()),
+            plugin_db_root: Some(plugin_db_root().clone()),
+            events: None,
+            prompts: None,
+            paths: std::sync::Arc::new(wasmnest_desktop_lib::wasm_core::host_api::ports::UnimplementedHostPaths),
+        };
         let plugin_host = PluginHost::new(
-            db.clone(),
+            parts,
             &plugins_dir,
             &user_dir,
-            None,
-            None,
-            Vec::new(),
-            wasmnest_desktop_lib::wasm_core::manager::runtime::AbiPolicy::UNCONSTRAINED,
-            std::sync::Arc::new(wasmnest_desktop_lib::wasm_core::host_api::ports::UnimplementedHostFacts),
-            None,
-            None,
+            wasmnest_desktop_lib::wasm_core::HostAssemblyParts {
+                first_party_dirs: Vec::new(),
+                abi:
+                    wasmnest_desktop_lib::wasm_core::runtime::AbiPolicy::UNCONSTRAINED,
+                host_facts: std::sync::Arc::new(
+                    wasmnest_desktop_lib::wasm_core::host_api::ports::UnimplementedHostFacts,
+                ),
+                platform_picker: None,
+                service_registry: None,
+            },
         )
         .await;
-        // 私有库根必须在 init_message_bus 之前注入：总线初始化会触发认证中心等
-        // 插件的激活，激活期建表（ensure_schema）读的就是这个根；晚一步则
-        // auth-center 私有库退化为「无头不可用」，配对/信任记录面整体 degraded。
-        plugin_host
-            .wasm_host_ctx()
-            .set_plugin_db_root(Some(plugin_db_root().clone()));
+        // 私有库根随 `HostStorageParts` 在装配期给定（T09）；总线初始化触发的
+        // 认证中心激活期建表读的仍是这个根。
         plugin_host.init_message_bus().await;
         // L2 认证中心在 `PluginHost::new` 内被角色驱动层**自动激活**——早于本 rig
         // 的私有库根注入，其激活期建表（ensure_schema）必然降级（无根 →
@@ -399,10 +412,10 @@ pub fn system_info() -> &'static wasmnest_desktop_lib::system::info::SystemInfo 
 /// 广播 TXT `version` 的**生产真源**：`SystemInfoPort::app_version()`
 ///
 /// 坑：`AppContext::system_info().app_version` **不是**应用版本——`SystemInfo::collect()`
-/// 在 `wasmnest-server-base` 里编译，取的是该**包的**版本（0.1.0）；而广播走端口
+/// 在 `wasmnest-base` 里编译，取的是该**包的**版本（0.1.0）；而广播走端口
 /// （宿主壳实现 = 桌面 crate 的 `CARGO_PKG_VERSION` = 0.0.1）。断言必须对着端口。
 pub fn advertised_app_version() -> String {
-    use wasmnest_server_base::ports::get as ports_get;
+    use wasmnest_base::ports::get as ports_get;
     ports_get().expect("server ports installed").system_info.app_version()
 }
 
@@ -421,11 +434,12 @@ pub fn advertised_app_version() -> String {
 /// 因此 mDNS / health 场景必须走这条路径（等价于「有应用持有传输面」）；
 /// 其余场景走 [`start_server`]（更轻）。
 pub async fn start_server_via_supervisor(port: u16) {
+    use wasmnest_base::ports::get as ports_get;
     use wasmnest_desktop_lib::server::supervisor::ServerSupervisor;
-    use wasmnest_server_base::ports::get as ports_get;
 
     let supervisor = ServerSupervisor::global();
-    supervisor.init_config(port).await;
+    let ws_port = pick_free_port_except(port);
+    supervisor.init_config(port, ws_port).await;
     // 端口面必须已装配（`install_server_ports`）——否则 supervisor 直接报
     // "server lifecycle port unavailable"
     assert!(
@@ -433,7 +447,7 @@ pub async fn start_server_via_supervisor(port: u16) {
         "server ports must be installed before starting via supervisor"
     );
     supervisor
-        .start(port)
+        .start(port, ws_port)
         .await
         .expect("supervisor start（生产同款启动路径）");
 }
@@ -450,29 +464,80 @@ pub fn pick_free_port() -> u16 {
     listener.local_addr().expect("read probed port failed").port()
 }
 
-/// 启动真实 HTTP/WS 服务器（Actix，`start_http_server` 纯函数、不依赖 AppHandle）
-///
-/// 返回 `(端口, ServerHandle, server 任务句柄)`。
-pub async fn start_server() -> (
-    u16,
-    actix_web::dev::ServerHandle,
-    tokio::task::JoinHandle<std::io::Result<()>>,
-) {
-    let config = AppConfig::default().network;
-    let port = pick_free_port();
-    let (handle, server) = start_http_server(port, &config).await.expect("test server must start");
-    let task = tokio::spawn(server);
-    (port, handle, task)
+/// 探测一个不等于 `except` 的空闲端口（双端口形态下 HTTP / WS 面不能同端口）
+fn pick_free_port_except(except: u16) -> u16 {
+    for _ in 0..16 {
+        let port = pick_free_port();
+        if port != except {
+            return port;
+        }
+    }
+    panic!("无法探测到与 {except} 不同的空闲端口");
 }
 
-/// 优雅停机并等待服务器任务退出（超时 panic：静默超时会让端口被占用影响后续 target）
-pub async fn stop_server(handle: actix_web::dev::ServerHandle, task: tokio::task::JoinHandle<std::io::Result<()>>) {
-    tokio::time::timeout(std::time::Duration::from_secs(10), handle.stop(true))
+/// 同时探测一对互不相同的空闲端口（两个 listener 同时持有，避免 OS 复用）
+fn pick_free_port_pair() -> (u16, u16) {
+    let http = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("probe http port failed");
+    let ws = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("probe ws port failed");
+    let http_port = http.local_addr().expect("read http port failed").port();
+    let ws_port = ws.local_addr().expect("read ws port failed").port();
+    (http_port, ws_port)
+}
+
+/// rig 的双面服务器句柄（HTTP 面 + WS 面各自独立停机）
+pub struct RigServerHandles {
+    http: actix_web::dev::ServerHandle,
+    ws: actix_web::dev::ServerHandle,
+    ws_task: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+/// 启动真实 HTTP/WS 双面服务器（双端口形态：两面各监听自己的端口）
+///
+/// 返回 `(HTTP 端口, 双面句柄, HTTP server 任务句柄)`。WS 端口由内部探测，
+/// 移动端经 `/api/health` 的 `wsPort` 发现（supervisor 状态必须登记，否则
+/// 返回默认端口，事件 WS 会连错）。
+pub async fn start_server() -> (u16, RigServerHandles, tokio::task::JoinHandle<std::io::Result<()>>) {
+    let config = AppConfig::default().network;
+    let (port, ws_port) = pick_free_port_pair();
+    // health 的 `port` / `wsPort` 都取 supervisor 状态：不登记就是默认端口，
+    // 移动端双端口发现会拿到撒谎的 WS 端口。
+    wasmnest_desktop_lib::server::supervisor::ServerSupervisor::global()
+        .init_config(port, ws_port)
+        .await;
+    let (http_handle, http_server) = start_http_server(port, &config).await.expect("test server must start");
+    let (ws_handle, ws_server) = start_websocket_server(ws_port, &config)
         .await
-        .expect("graceful stop must complete within timeout");
-    task.await
-        .expect("server task must not panic")
-        .expect("server must exit Ok after graceful stop");
+        .expect("test websocket server must start");
+    let http_task = tokio::spawn(http_server);
+    let ws_task = tokio::spawn(ws_server);
+    (
+        port,
+        RigServerHandles {
+            http: http_handle,
+            ws: ws_handle,
+            ws_task,
+        },
+        http_task,
+    )
+}
+
+/// 优雅停机并等待两面服务器任务退出（超时 panic：静默超时会让端口被占用影响后续 target）
+pub async fn stop_server(handles: RigServerHandles, http_task: tokio::task::JoinHandle<std::io::Result<()>>) {
+    let RigServerHandles { http, ws, ws_task } = handles;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        http.stop(true).await;
+        ws.stop(true).await;
+    })
+    .await
+    .expect("graceful stop must complete within timeout");
+    http_task
+        .await
+        .expect("http server task must not panic")
+        .expect("http server must exit Ok after graceful stop");
+    ws_task
+        .await
+        .expect("ws server task must not panic")
+        .expect("ws server must exit Ok after graceful stop");
 }
 
 /// 宿主 → 插件互调（JSON-RPC 约定，与 `pty_session_chain::plugin_api_call` 同 wire）
