@@ -109,8 +109,14 @@ const REGISTERED_PORTS: &[&str] = &[
 /// `ConsentGate` 在册的依据：编排层 `lib.rs::consent_gate()` 按平台选实现，三个
 /// 消费点（respond-consent / list-trusted / peer:consent 预检）全经端口——它一度
 /// 是「有 trait、有单侧实现、零消费方」的死面，接线后才是真差异面。
-const ADAPTER_MUST_IMPLEMENT: &[&str] =
-    &["KvStore", "PeerPort", "RootWireCodec", "RootsStore", "PluginProfile", "ConsentGate"];
+const ADAPTER_MUST_IMPLEMENT: &[&str] = &[
+    "KvStore",
+    "PeerPort",
+    "RootWireCodec",
+    "RootsStore",
+    "PluginProfile",
+    "ConsentGate",
+];
 
 /// 平台行为 → 适配器文件（桌面行为 / 移动行为各一份，`platform` 探测选择）
 const ADAPTER_FILES: &[(&str, &str)] = &[("desktop", "adapters.rs"), ("mobile", "adapters_mobile.rs")];
@@ -242,8 +248,10 @@ fn prod_lines(path: &Path) -> Vec<String> {
 /// 扫描器自检：既不能假绿（漏真回流），也不能假红（把注释当代码）
 #[test]
 fn scanner_is_not_vacuous() {
-    let sample =
-        vec!["// fn reduce_event(...) 解释性注释".to_string(), "let s = \"fn upsert(\";".to_string()];
+    let sample = vec![
+        "// fn reduce_event(...) 解释性注释".to_string(),
+        "let s = \"fn upsert(\";".to_string(),
+    ];
     // 保守方向：抹平「字符串字面量里出现 `fn upsert(`」也照报（宁吵不静守——静守的代价是回流被漏掉）
     assert!(
         defines_fn(&sample, "upsert"),
@@ -257,14 +265,22 @@ fn scanner_is_not_vacuous() {
     assert!(kept.contains("fn a()"), "注释前的真代码必须保留");
     assert!(!kept.contains("fn b()"), "注释必须被剥掉");
     // 共享产物源码目录必须真实存在（判据路径漂移 = 扫描器空转）
-    assert!(app_src_dir().is_dir(), "共享产物源码目录不存在：{}", app_src_dir().display());
+    assert!(
+        app_src_dir().is_dir(),
+        "共享产物源码目录不存在：{}",
+        app_src_dir().display()
+    );
 }
 
 /// 判据 1：零回流——核内判据不得在共享产物 crate 里重新长出定义
 #[test]
 fn pure_logic_is_not_reimplemented_in_shared_app() {
     let dir = app_src_dir();
-    assert!(dir.is_dir(), "共享产物源码目录不存在：{}（锁的判据路径已漂移）", dir.display());
+    assert!(
+        dir.is_dir(),
+        "共享产物源码目录不存在：{}（锁的判据路径已漂移）",
+        dir.display()
+    );
     let mut violations = Vec::new();
     for (rel, lines) in collect_prod(&dir) {
         for name in CORE_ONLY_FNS {
@@ -311,9 +327,7 @@ fn both_platform_adapters_ship_consumed_ports() {
             // 端口是**被实现的 trait**（在 `for` 之前），不是泛型约束：`impl<H: SdkTrait> Port for X`
             let needle = format!("{port} for ");
             if !contains(&prod, &needle) {
-                problems.push(format!(
-                    "{platform}/{file}: 未见端口 `{port}` 的实现（找 `{needle}`）"
-                ));
+                problems.push(format!("{platform}/{file}: 未见端口 `{port}` 的实现（找 `{needle}`）"));
             }
         }
         if !contains(&prod, "PortError") {
@@ -342,19 +356,25 @@ fn core_port_surface_is_registered() {
 
     let mut observed: BTreeSet<String> = BTreeSet::new();
     for line in &prod {
-        let Some(rest) = line.trim().strip_prefix("pub trait ") else { continue };
-        let name: String =
-            rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        let Some(rest) = line.trim().strip_prefix("pub trait ") else {
+            continue;
+        };
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
         if !name.is_empty() {
             observed.insert(name);
         }
     }
     let expected: BTreeSet<String> = REGISTERED_PORTS.iter().map(|s| s.to_string()).collect();
 
-    assert!(!observed.is_empty(), "端口扫描器空转（`pub trait` 一个都没扫到）—— 判据失效须修锁");
+    assert!(
+        !observed.is_empty(),
+        "端口扫描器空转（`pub trait` 一个都没扫到）—— 判据失效须修锁"
+    );
     assert_eq!(
-        observed,
-        expected,
+        observed, expected,
         "核端口面与登记清单不一致：新增/改名/删除端口都必须回到本锁改清单——\
          差异面是**显式决定**，不是随手加一个没人实现的 trait"
     );
@@ -409,10 +429,7 @@ fn shared_artifact_ends_align_on_one_package_version() {
         .expect("读契约真源 <wasmnest-lib>/wasmnest-contract/src/lib.rs");
     let const_of = |name: &str| -> String {
         let needle = format!("pub const {name}: &str = \"");
-        let start = source
-            .find(&needle)
-            .unwrap_or_else(|| panic!("真源缺常量 {name}"))
-            + needle.len();
+        let start = source.find(&needle).unwrap_or_else(|| panic!("真源缺常量 {name}")) + needle.len();
         let rest = &source[start..];
         let end = rest.find('"').expect("常量未闭合");
         rest[..end].to_string()
@@ -490,7 +507,9 @@ fn wit_event_signatures(text: &str) -> BTreeMap<String, String> {
             }
             // `name: func(args) -> result<_, string>;`
             let decl = line.trim_end_matches(';').trim();
-            let Some((name, sig)) = decl.split_once(':') else { continue };
+            let Some((name, sig)) = decl.split_once(':') else {
+                continue;
+            };
             let name = name.trim();
             if !name.is_empty() && sig.trim_start().starts_with("func") {
                 out.insert(name.to_string(), sig.trim().to_string());
@@ -509,15 +528,11 @@ fn wit_event_signatures(text: &str) -> BTreeMap<String, String> {
 /// 极难反推到「是共享产物少导了移动词汇」。
 #[test]
 fn desktop_events_interface_is_union_of_both_vocabularies() {
-    let desktop_wit = platform_root()
-        .join("wasmnest-desktop/packages/plugin-sdk-desktop/rust/wit-src/plugin-face.wit");
-    let mobile_wit = platform_root()
-        .join("wasmnest-mobile/packages/plugin-sdk-mobile/rust/wit-src/plugin-face.wit");
+    let desktop_wit = platform_root().join("wasmnest-desktop/packages/plugin-sdk-desktop/rust/wit-src/plugin-face.wit");
+    let mobile_wit = platform_root().join("wasmnest-mobile/packages/plugin-sdk-mobile/rust/wit-src/plugin-face.wit");
 
-    let desktop =
-        wit_event_signatures(&fs::read_to_string(&desktop_wit).expect("读桌面 plugin-face.wit"));
-    let mobile =
-        wit_event_signatures(&fs::read_to_string(&mobile_wit).expect("读移动 plugin-face.wit"));
+    let desktop = wit_event_signatures(&fs::read_to_string(&desktop_wit).expect("读桌面 plugin-face.wit"));
+    let mobile = wit_event_signatures(&fs::read_to_string(&mobile_wit).expect("读移动 plugin-face.wit"));
 
     assert!(
         !desktop.is_empty() && !mobile.is_empty(),
@@ -538,9 +553,9 @@ fn desktop_events_interface_is_union_of_both_vocabularies() {
                 "桌面 wit 的 events 缺移动词汇 `{name}`：共享产物按桌面 world 构建，\
                  少导该函数 ⇒ 移动宿主派发时才发现"
             )),
-            Some(desktop_sig) if desktop_sig != mobile_sig => problems.push(format!(
-                "`{name}` 签名漂移：桌面 `{desktop_sig}` ≠ 移动 `{mobile_sig}`"
-            )),
+            Some(desktop_sig) if desktop_sig != mobile_sig => {
+                problems.push(format!("`{name}` 签名漂移：桌面 `{desktop_sig}` ≠ 移动 `{mobile_sig}`"))
+            }
             Some(_) => {}
         }
     }

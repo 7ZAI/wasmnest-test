@@ -39,7 +39,7 @@ jobs = 4
 #   3. ⚠ **与增量编译的关系（2026-10-13 实测重定；2026-10-06 的「覆盖率 21%」结论已推翻）**：
 #      sccache 只在**命令行确实带 `-C incremental`** 时跳过该次编译（判据
 #      `cannot_cache!("incremental")`，src/compiler/rust.rs），而 cargo 只对**工作区成员**
-#      （本地 path crate：wasmnest-* / link-crypto / peer-net …）传该参数，registry 依赖
+#      （本地 path crate：wasmnest-* / peer-net …）传该参数，registry 依赖
 #      （wasmtime / tauri / actix / serde…，也就是最贵的那批）不带——所以默认配置下依赖图
 #      **本来就全进缓存**。实测（2026-10-13，桌面宿主 target 刚被 15G 阈值 cargo clean 后
 #      跑 `cargo check --lib`）：865 请求 / 760 executed / 758 hits（99.74%）/ 2 misses，
@@ -91,24 +91,25 @@ linker = "rust-lld"
 # 外部工程消费——path 依赖会让 crate 不可发布）。
 #
 # 本测试容器仓必须**同款指回**兄弟目录 `../wasmnest-lib/*`：本仓自己经 path 依赖
-# 消费能力 crate（`wasmnest-server-base` / `wasmnest-server-websocket` /
-# `wasmnest-server-core` / `wasmnest-discovery-engine` / `wasmnest-wasm-core` /
-# `wasmnest-host-kit`），若不 patch，依赖图里会同时存在「git tag 那份」与
-# 「path 那份」两个副本 —— 类型同一性断裂（例：`ports::get()` 在测试侧与在
-# 桌面宿主侧指向两个不同的单例 ⇒ 端口面判空 ⇒ 七个场景同时 404，
+# 消费能力 crate（`wasmnest-server-websocket` / `wasmnest-discovery-engine` /
+# `wasmnest-wasm-core` / `wasmnest-host-kit`），若不 patch，依赖图里会同时存在
+# 「git tag 那份」与「path 那份」两个副本 —— 类型同一性断裂（例：`ports::get()`
+# 在测试侧与在桌面宿主侧指向两个不同的单例 ⇒ 端口面判空 ⇒ 七个场景同时 404，
 # 症状看起来像协议 bug）。
 #
 # 与平台仓根 `.cargo/config.toml` 的同名 patch 同款（patch 不进发布包）。
 # 版本须与 tag 内各 crate 的 manifest 对齐（不匹配时 cargo fail-visible）。
+#
+# **两条已随能力仓归并失效，2026-12-10 删除**：`wasmnest-server-base` 已改名
+# `wasmnest-base`、`wasmnest-server-core` 已并入 `wasmnest-base`——patch 指向
+# 不存在的路径会让 cargo 在解析阶段直接失败（本仓全部编译被挡）。本仓经 path
+# 依赖消费 `wasmnest-base`（`cross-end-tests/Cargo.toml`），无需 patch。
 [patch."https://github.com/7ZAI/wasmnest-lib"]
-wasmnest-link-crypto = { path = "../wasmnest-lib/link-crypto" }
-wasmnest-server-base = { path = "../wasmnest-lib/wasmnest-server-base" }
 wasmnest-host-kit = { path = "../wasmnest-lib/wasmnest-host-kit" }
 wasmnest-wasm-core = { path = "../wasmnest-lib/wasmnest-wasm-core" }
 wasmnest-pty-engine = { path = "../wasmnest-lib/wasmnest-pty-engine" }
 wasmnest-discovery-engine = { path = "../wasmnest-lib/wasmnest-discovery-engine" }
 wasmnest-crypto-engine = { path = "../wasmnest-lib/wasmnest-crypto-engine" }
-wasmnest-server-core = { path = "../wasmnest-lib/wasmnest-server-core" }
 wasmnest-server-http = { path = "../wasmnest-lib/wasmnest-server-http" }
 wasmnest-server-websocket = { path = "../wasmnest-lib/wasmnest-server-websocket" }
 wasmnest-server-peer-net = { path = "../wasmnest-lib/wasmnest-server-peer-net" }

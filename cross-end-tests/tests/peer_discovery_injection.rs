@@ -10,13 +10,12 @@ use std::net::{SocketAddr, TcpListener};
 use std::sync::Arc;
 use std::time::Duration;
 
-use wasmnest_server_peer_net::{
-    CAP_FILE_TRANSFER, Connection, ConnectionHandler, DISCOVERY_PROTOCOL_VERSION,
-    DiscoveryCache, DiscoveredPeerRecord, HandlerFuture, NodeIdentity, PeerNetNode,
-    PeerNetNodeConfig, RunningNode, TrustEvent, TrustStore,
-};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
+use wasmnest_server_peer_net::{
+    Connection, ConnectionHandler, DiscoveredPeerRecord, DiscoveryCache, HandlerFuture, NodeIdentity, PeerNetNode,
+    PeerNetNodeConfig, RunningNode, TrustEvent, TrustStore, CAP_FILE_TRANSFER, DISCOVERY_PROTOCOL_VERSION,
+};
 
 /// 单次拨号看门狗：协议卡死快速失败而非挂死 CI
 const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -71,8 +70,7 @@ async fn spawn_pair() -> (TestNode, TestNode) {
         .enumerate()
         .map(|(i, ((dir, identity), listener))| {
             let bind_addr = listener.local_addr().expect("read local addr");
-            let trust =
-                Arc::new(TrustStore::load_or_create(dir.path()).expect("load_or_create trust"));
+            let trust = Arc::new(TrustStore::load_or_create(dir.path()).expect("load_or_create trust"));
             let mut node = PeerNetNode::new(PeerNetNodeConfig {
                 bind_addr,
                 identity,

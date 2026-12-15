@@ -113,7 +113,11 @@ impl BenchEnv {
     }
 
     /// 主实例命令（发压方；`call` 的省略 plugin_id 版）
-    pub async fn call_main(&self, command: &str, args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+    pub async fn call_main(
+        &self,
+        command: &str,
+        args: serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
         self.call(MAIN_ID, command, args).await
     }
 
@@ -129,14 +133,23 @@ impl BenchEnv {
     }
 
     /// 对端实例命令（读收讫计数等）
-    pub async fn call_peer(&self, command: &str, args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+    pub async fn call_peer(
+        &self,
+        command: &str,
+        args: serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
         self.call(PEER_ID, command, args).await
     }
 
     /// 轮询对端收讫计数直到达到 `expect`（总线投递是异步派发，读数必须等）
     ///
     /// 返回达到时的计数；超时抛错（带实际值，便于定位是“没投到”还是“投到但慢”）。
-    pub async fn wait_peer_recv(&self, field: &str, expect: usize, timeout_ms: u64) -> anyhow::Result<usize> {
+    pub async fn wait_peer_recv(
+        &self,
+        field: &str,
+        expect: usize,
+        timeout_ms: u64,
+    ) -> anyhow::Result<usize> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
         loop {
             let recv = self.call_peer("bench.bus-recv", json!({})).await?;
@@ -188,13 +201,12 @@ pub async fn build_env(full: bool) -> anyhow::Result<BenchEnv> {
     // 与 apps 模块同一份装配（临时内核库 / 用户插件目录 / 插件私有库根）
     let assembled = crate::support::host::assemble(&temp_root, &plugins_dir, Vec::new()).await?;
     let host = assembled.host;
-    let db = assembled.db;
 
     // host-fs 场景需要已授权前缀：按 `fs_auth` 的持久化键（`fs_granted_paths`）
     // 直接种进插件存储——无头上下文没有 AppHandle，弹窗层必然拒绝（生产同款约束）
     let fs_dir = temp_root.join("fs");
     std::fs::create_dir_all(&fs_dir)?;
-    let storage = PluginStorage::new(db.clone());
+    let storage = host.storage().clone();
     storage
         .set(
             MAIN_ID,
@@ -218,7 +230,13 @@ pub async fn build_env(full: bool) -> anyhow::Result<BenchEnv> {
 
     // 对端进入「服务方」角色：应答互调 + 订阅两条总线通道（总线不投递给发送者自身，
     // 故受压计数只能在**对端**读）
-    host_call(&host, PEER_ID, "bench.api-serve", serde_json::json!({ "enable": true })).await?;
+    host_call(
+        &host,
+        PEER_ID,
+        "bench.api-serve",
+        serde_json::json!({ "enable": true }),
+    )
+    .await?;
     host_call(
         &host,
         PEER_ID,
@@ -253,7 +271,10 @@ pub async fn build_env(full: bool) -> anyhow::Result<BenchEnv> {
     // 无头上下文没有 AppHandle → 弹窗层必然拒绝（与上面 fs 授权同款约束）：
     // 基准要测的是桥接开销，不该被授权弹窗拦在门外
     let fixture_origin = format!("http://127.0.0.1:{port}");
-    let auth_store = wasmnest_desktop_lib::wasm_core::security::auth_policy::AuthPolicyStore::new(db.clone());
+    let auth_store =
+        wasmnest_desktop_lib::wasm_core::security::auth_policy::AuthPolicyStore::with_ledger(
+            host.storage().auth_ledger(),
+        );
     for id in [MAIN_ID, PEER_ID] {
         auth_store
             .grant(
@@ -304,7 +325,8 @@ fn fixtures_target_dir() -> PathBuf {
 /// 规模边界模块复用同一份产物：同一组件多属主是「N 个应用同时常驻」最便宜的
 /// 合成形态，且不会被真实业务数据增长干扰。
 pub(crate) fn build_fixture_component() -> anyhow::Result<PathBuf> {
-    let toolchain = std::env::var("BENCH_WASIP3_TOOLCHAIN").unwrap_or_else(|_| WASIP3_TOOLCHAIN.to_string());
+    let toolchain =
+        std::env::var("BENCH_WASIP3_TOOLCHAIN").unwrap_or_else(|_| WASIP3_TOOLCHAIN.to_string());
     let packages_dir = desktop_root().join("packages");
     let plugin_dir = packages_dir.join("plugin-bench-test");
     let artifact = fixtures_target_dir()
@@ -370,7 +392,8 @@ pub(crate) fn build_fixture_component() -> anyhow::Result<PathBuf> {
 fn stage_app_dirs(plugins_dir: &Path) -> anyhow::Result<()> {
     let artifact = build_fixture_component()?;
     let manifest_src = desktop_root().join("packages/plugin-bench-test/plugin.json");
-    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&manifest_src)?)?;
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_src)?)?;
 
     for id in [MAIN_ID, PEER_ID] {
         let dir = plugins_dir.join(id);
@@ -390,7 +413,10 @@ fn stage_app_dirs(plugins_dir: &Path) -> anyhow::Result<()> {
         std::fs::copy(&artifact, dir.join(format!("{FIXTURE_LIB}.wasm")))?;
         // 前端入口占位：rust-ts 插件的 `main` 字段指向它；harness 只跑命令面，
         // 不加载前端（webview 层由 e2e 单独覆盖）
-        std::fs::write(dir.join("index.js"), "// bench fixture: 命令面专用，前端为空壳\n")?;
+        std::fs::write(
+            dir.join("index.js"),
+            "// bench fixture: 命令面专用，前端为空壳\n",
+        )?;
     }
     Ok(())
 }
@@ -413,7 +439,9 @@ async fn start_http_fixture() -> anyhow::Result<(u16, tokio::task::JoinHandle<()
             };
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 4096];
-                let Ok(n) = sock.read(&mut buf).await else { return };
+                let Ok(n) = sock.read(&mut buf).await else {
+                    return;
+                };
                 let request = String::from_utf8_lossy(&buf[..n]).to_string();
                 let n_param = request
                     .split("n=")

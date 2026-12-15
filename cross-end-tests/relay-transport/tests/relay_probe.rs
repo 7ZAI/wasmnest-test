@@ -60,10 +60,7 @@ async fn 进程内中继_探测成功_身份指纹与_rtt_齐全() {
         "握手耗时应在预算内：{:?}",
         report.handshake
     );
-    assert!(
-        report.rtt.is_some(),
-        "中继支持 ping，首个往返必须能取到 RTT"
-    );
+    assert!(report.rtt.is_some(), "中继支持 ping，首个往返必须能取到 RTT");
 
     let snapshot = relay.metrics.snapshot();
     assert!(
@@ -88,13 +85,9 @@ async fn 多地址_首项失败次项成功_返回次项() {
         .cloned()
         .expect("中继应通告至少一条可拨地址");
     // 同一 PeerId、另一个未监听端口：按序回退时不得把失败当结论
-    let dead: Multiaddr = format!(
-        "/ip4/127.0.0.1/tcp/{}/p2p/{}",
-        free_tcp_port(),
-        relay.peer_id
-    )
-    .parse()
-    .expect("端点形状");
+    let dead: Multiaddr = format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", free_tcp_port(), relay.peer_id)
+        .parse()
+        .expect("端点形状");
 
     let report = probe_relay(&[dead, good.clone()], PROBE_TIMEOUT)
         .await

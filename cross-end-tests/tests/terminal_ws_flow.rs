@@ -120,10 +120,7 @@ async fn real_pty_output_reaches_mobile_plugin_page_channel() {
     // 页面通道先就位（真机是 markPageEntered 先登记、页面挂载后再 subscribe）
     world.page_subscribe(&session_id, mobile_ctx::output_channel(outputs.clone()));
     world
-        .invoke(
-            "bedcode.prewarm",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.prewarm", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("C-002 prewarm 必须可调用");
     // 桌面端点出现已认证客户端（证明连接真的建起来了，不是「什么都没发生所以零字节」）
@@ -145,10 +142,7 @@ async fn real_pty_output_reaches_mobile_plugin_page_channel() {
     // ==================== C-003 订阅 → 环窗口重放到达页面通道 ====================
     let head_marker = "CROSS_END_HEAD_7F3A";
     world
-        .invoke(
-            "bedcode.subscribe",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.subscribe", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("C-003 subscribe 必须可调用");
     world.wait_live(&session_id).await;
@@ -208,10 +202,7 @@ async fn real_pty_output_reaches_mobile_plugin_page_channel() {
     // ==================== C-006 重订阅 = fresh subscribe（整段重放） ====================
     let bytes_before_resub = outputs.bytes().len();
     world
-        .invoke(
-            "bedcode.subscribe",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.subscribe", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("C-006 重订阅必须可调用");
     mobile_ctx::wait_until("C-006 重放字节到达", || {
@@ -284,10 +275,7 @@ async fn real_pty_output_reaches_mobile_plugin_page_channel() {
 
     // ==================== C-007 停止 → 链路终态 + 通道不再增长 ====================
     let stop = world
-        .invoke(
-            "bedcode.stop-session",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.stop-session", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("C-007 stop-session 必须可调用");
     assert_eq!(stop["code"], 0, "C-007 停止会话业务码应为 0：{stop}");
@@ -304,10 +292,7 @@ async fn real_pty_output_reaches_mobile_plugin_page_channel() {
 
     // ==================== 收尾 ====================
     world
-        .invoke(
-            "bedcode.remove",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.remove", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("remove 必须可调用");
     mobile_ctx::clear_identity();

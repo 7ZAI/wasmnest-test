@@ -16,12 +16,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use wasmnest_server_peer_net::{
-    Connection, ConnectionHandler, HandlerFuture, NodeId, NodeIdentity, PeerNetError, PeerNetNode,
-    PeerNetNodeConfig, RunningNode, StaticPeerRecord, TrustEvent, TrustStore,
-};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
+use wasmnest_server_peer_net::{
+    Connection, ConnectionHandler, HandlerFuture, NodeId, NodeIdentity, PeerNetError, PeerNetNode, PeerNetNodeConfig,
+    RunningNode, StaticPeerRecord, TrustEvent, TrustStore,
+};
 
 /// 单次拨号的看门狗：协议卡死时快速失败而非挂死 CI（确认应答本身是即时的）
 const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -102,8 +102,7 @@ async fn spawn_test_nodes(n: usize) -> Vec<TestNode> {
                 })
                 .collect();
             // 注入文件版可信存储：与身份同目录，撤销/落库跨实例可见
-            let trust =
-                Arc::new(TrustStore::load_or_create(dir.path()).expect("load_or_create trust"));
+            let trust = Arc::new(TrustStore::load_or_create(dir.path()).expect("load_or_create trust"));
             let node = PeerNetNode::new(PeerNetNodeConfig {
                 bind_addr,
                 identity,
@@ -192,10 +191,7 @@ async fn drive_gate(mut events: mpsc::Receiver<TrustEvent>, gate: RecordingGate)
 }
 
 /// 带看门狗的拨号：超时即 panic 并指明卡死位置
-async fn dial_with_timeout(
-    dialer: &TestNode,
-    record: &StaticPeerRecord,
-) -> Result<Connection, PeerNetError> {
+async fn dial_with_timeout(dialer: &TestNode, record: &StaticPeerRecord) -> Result<Connection, PeerNetError> {
     match tokio::time::timeout(DIAL_TIMEOUT, dialer.node.dial(record)).await {
         Ok(result) => result,
         Err(_) => panic!("dial to {} did not finish within {DIAL_TIMEOUT:?}", record.addr),
@@ -365,9 +361,7 @@ async fn forged_identity_record_is_rejected_at_transport_layer_without_callbacks
         panic!("expected aggregated Transport error for rejected dial, got: {err}");
     };
     assert!(
-        detail.contains("node_id 不匹配")
-            && detail.contains(c.id().as_str())
-            && detail.contains(b.id().as_str()),
+        detail.contains("node_id 不匹配") && detail.contains(c.id().as_str()) && detail.contains(b.id().as_str()),
         "rejection must report node_id mismatch with both ids, got: {detail}"
     );
 

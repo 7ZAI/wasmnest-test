@@ -10,17 +10,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use wasmnest_server_peer_net::{
-    CancelToken, Connection, IncomingFrame, NodeId, NodeIdentity, OutgoingFile, PeerNetNode,
-    PeerNetNodeConfig, ReceivePolicy, RejectReason, RunningNode, StaticPeerRecord, TerminalState,
-    TransferConfig, TransferEvent, TransferFrame, TransferReceiveHandler, TrustEvent, send_batch,
-};
-use wasmnest_server_peer_net::transfer::{
-    TRANSFER_PROTOCOL_VERSION, FileMeta,
-    message::{read_frame, write_control, write_data},
-};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::mpsc;
+use wasmnest_server_peer_net::transfer::{
+    message::{read_frame, write_control, write_data},
+    FileMeta, TRANSFER_PROTOCOL_VERSION,
+};
+use wasmnest_server_peer_net::{
+    send_batch, CancelToken, Connection, IncomingFrame, NodeId, NodeIdentity, OutgoingFile, PeerNetNode,
+    PeerNetNodeConfig, ReceivePolicy, RejectReason, RunningNode, StaticPeerRecord, TerminalState, TransferConfig,
+    TransferEvent, TransferFrame, TransferReceiveHandler, TrustEvent,
+};
 
 /// 单次拨号看门狗（harness 同款）
 const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -80,8 +80,7 @@ async fn spawn_pair(receiver_policy: ReceivePolicy) -> (TestNode, TestNode, Rece
     let addr_a = listener_a.local_addr().expect("addr A");
     let addr_b = listener_b.local_addr().expect("addr B");
 
-    let trust_a =
-        Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_a.path()).expect("trust A"));
+    let trust_a = Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_a.path()).expect("trust A"));
     let node_a = PeerNetNode::new(PeerNetNodeConfig {
         bind_addr: addr_a,
         identity: identity_a,
@@ -93,8 +92,7 @@ async fn spawn_pair(receiver_policy: ReceivePolicy) -> (TestNode, TestNode, Rece
     .expect("construct node A")
     .with_trust_store(trust_a);
 
-    let trust_b =
-        Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_b.path()).expect("trust B"));
+    let trust_b = Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(dir_b.path()).expect("trust B"));
     let node_b = PeerNetNode::new(PeerNetNodeConfig {
         bind_addr: addr_b,
         identity: identity_b,
@@ -201,9 +199,7 @@ fn assert_progress_sequence(events: &[TransferEvent], total: u64) {
     let mut saw_progress = false;
     for event in events {
         if let TransferEvent::Progress {
-            transferred,
-            rate_bps,
-            ..
+            transferred, rate_bps, ..
         } = event
         {
             saw_progress = true;
@@ -264,9 +260,7 @@ async fn always_accept_pushes_single_file_end_to_end() {
 
     // 发送端同样收到自己的终态与进度上报
     let mut a_seen = Vec::new();
-    while let Ok(Some(event)) =
-        tokio::time::timeout(Duration::from_secs(1), a_events.recv()).await
-    {
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(1), a_events.recv()).await {
         a_seen.push(event);
     }
     assert_eq!(terminal_of(&a_seen), &TerminalState::Completed);
@@ -316,10 +310,11 @@ async fn always_deny_rejects_offer_without_touching_disk() {
         }
     );
 
-    while let Ok(Some(event)) =
-        tokio::time::timeout(Duration::from_secs(1), a_events.recv()).await
-    {
-        assert!(!matches!(event, TransferEvent::Progress { .. }), "denied batch must carry no data progress");
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(1), a_events.recv()).await {
+        assert!(
+            !matches!(event, TransferEvent::Progress { .. }),
+            "denied batch must carry no data progress"
+        );
     }
 
     let downloads = b.dir.path().join("downloads");
@@ -378,7 +373,10 @@ async fn ask_policy_accept_after_explicit_reply() {
         sender.await.expect("join").expect("send session io"),
         TerminalState::Completed
     );
-    assert_eq!(terminal_of(&wait_terminal(&mut rx.events).await), &TerminalState::Completed);
+    assert_eq!(
+        terminal_of(&wait_terminal(&mut rx.events).await),
+        &TerminalState::Completed
+    );
 }
 
 /// 每次询问——拒绝分支：显式 false 回执以 user-rejected 终止
@@ -476,9 +474,7 @@ async fn ask_timeout_auto_rejects_and_sender_receives_terminal_state() {
         assert!(!matches!(event, TransferEvent::Progress { .. }));
     }
     let downloads = b.dir.path().join("downloads");
-    assert!(
-        !downloads.exists() || std::fs::read_dir(&downloads).expect("readdir").next().is_none()
-    );
+    assert!(!downloads.exists() || std::fs::read_dir(&downloads).expect("readdir").next().is_none());
 }
 
 // ==================== AC#3 双向取消 ====================
@@ -531,10 +527,7 @@ async fn sender_cancel_mid_transfer_lands_correct_terminals_both_sides() {
             other => panic!("expected terminal after cancel, got {other:?}"),
         }
     }
-    assert_eq!(
-        terminal_of(&a_seen),
-        &TerminalState::Cancelled { by_peer: false }
-    );
+    assert_eq!(terminal_of(&a_seen), &TerminalState::Cancelled { by_peer: false });
     assert_eq!(
         sender.await.expect("join").expect("send session io"),
         TerminalState::Cancelled { by_peer: false }
@@ -545,11 +538,7 @@ async fn sender_cancel_mid_transfer_lands_correct_terminals_both_sides() {
         terminal_of(&wait_terminal(&mut rx.events).await),
         &TerminalState::Cancelled { by_peer: true }
     );
-    let part = b
-        .dir
-        .path()
-        .join("downloads")
-        .join(part_name("batch-cancel-a", 0));
+    let part = b.dir.path().join("downloads").join(part_name("batch-cancel-a", 0));
     let partial = std::fs::metadata(&part).expect(".part must be kept").len();
     assert!(partial > 0 && partial < content.len() as u64);
 }
@@ -622,11 +611,7 @@ async fn receiver_cancel_mid_transfer_lands_correct_terminals_both_sides() {
         TerminalState::Cancelled { by_peer: true }
     );
 
-    let part = b
-        .dir
-        .path()
-        .join("downloads")
-        .join(part_name("batch-cancel-b", 0));
+    let part = b.dir.path().join("downloads").join(part_name("batch-cancel-b", 0));
     let partial = std::fs::metadata(&part).expect(".part must be kept").len();
     assert!(partial > 0 && partial < content.len() as u64);
 }
@@ -688,9 +673,7 @@ async fn receiver_written_offset_is_resume_truth_source() {
     // 证明跨会话聚合收敛。内容校验兜底排除「基线入账但物理重发」。
     let mut first_sent: Option<u64> = None;
     let mut max_sent: u64 = 0;
-    while let Ok(Some(event)) =
-        tokio::time::timeout(Duration::from_secs(1), a_events.recv()).await
-    {
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(1), a_events.recv()).await {
         if let TransferEvent::Progress { transferred, .. } = event {
             first_sent.get_or_insert(transferred);
             max_sent = max_sent.max(transferred);
@@ -733,10 +716,7 @@ async fn push_partial_then_cut(
     let mut metas = Vec::with_capacity(sources.len());
     let mut total_size: u64 = 0;
     for (source, remote) in sources.iter().zip(remote_paths) {
-        let size = tokio::fs::metadata(source)
-            .await
-            .expect("stat source")
-            .len();
+        let size = tokio::fs::metadata(source).await.expect("stat source").len();
         metas.push(FileMeta::new(remote.to_string(), size));
         total_size += size;
     }
@@ -772,10 +752,7 @@ async fn push_partial_then_cut(
         // 接收端声明的起点（断点真源）
         let offset = match read_frame(conn).await.expect("read start_file") {
             IncomingFrame::Control(f) => match *f {
-                TransferFrame::StartFile {
-                    index: i,
-                    offset,
-                } if i == index as u32 => offset,
+                TransferFrame::StartFile { index: i, offset } if i == index as u32 => offset,
                 other => panic!("expected start_file for index {index}, got {other:?}"),
             },
             other => panic!("expected control frame, got {other:?}"),
@@ -791,9 +768,7 @@ async fn push_partial_then_cut(
         let mut buf = vec![0u8; 16 * KIB];
         let mut left = remaining;
         while left > 0 {
-            let n = AsyncReadExt::read(&mut source, &mut buf)
-                .await
-                .expect("read source");
+            let n = AsyncReadExt::read(&mut source, &mut buf).await.expect("read source");
             assert!(n > 0, "source truncated while pushing partial leg");
             let n = (n as u64).min(left) as usize;
             write_data(conn, &buf[..n]).await.expect("write data");
@@ -824,10 +799,7 @@ async fn wait_terminal_matching(
     loop {
         match tokio::time::timeout(Duration::from_secs(10), events.recv()).await {
             Ok(Some(TransferEvent::Terminal { state, .. })) => {
-                assert!(
-                    check(&state),
-                    "{what}: unexpected terminal {state:?}"
-                );
+                assert!(check(&state), "{what}: unexpected terminal {state:?}");
                 return;
             }
             Ok(Some(_)) => continue,
@@ -840,9 +812,7 @@ async fn wait_terminal_matching(
 async fn progress_bounds(events: &mut mpsc::Receiver<TransferEvent>) -> (u64, u64) {
     let mut first: Option<u64> = None;
     let mut max: u64 = 0;
-    while let Ok(Some(event)) =
-        tokio::time::timeout(Duration::from_secs(1), events.recv()).await
-    {
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(1), events.recv()).await {
         if let TransferEvent::Progress { transferred, .. } = event {
             first.get_or_insert(transferred);
             max = max.max(transferred);
@@ -869,9 +839,7 @@ fn start_receiver_instance(
     let identity = NodeIdentity::load_or_create(identity_dir).expect("reload identity");
     let own_id = identity.node_id().clone();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind receiver");
-    let trust = Arc::new(
-        wasmnest_server_peer_net::TrustStore::load_or_create(identity_dir).expect("reload trust"),
-    );
+    let trust = Arc::new(wasmnest_server_peer_net::TrustStore::load_or_create(identity_dir).expect("reload trust"));
     let node = PeerNetNode::new(PeerNetNodeConfig {
         bind_addr: listener.local_addr().expect("receiver addr"),
         identity,
@@ -920,19 +888,21 @@ async fn connection_drop_mid_file_resumes_and_content_matches() {
 
     // 腿一：推 48KiB 后掐线（offsets=[0] 证明首会话全新起点）
     let mut conn = dial_trusted(&a, &b).await;
-    let offsets =
-        push_partial_then_cut(&mut conn, "batch-drop", &[source.clone()], &["drop.bin"], &[cut_at as u64])
-            .await;
+    let offsets = push_partial_then_cut(
+        &mut conn,
+        "batch-drop",
+        &[source.clone()],
+        &["drop.bin"],
+        &[cut_at as u64],
+    )
+    .await;
     assert_eq!(offsets, vec![0], "fresh session must start from zero");
     drop(conn);
 
     // 链路中断 → 接收端 Failed 终态。libp2p 流重置可能丢弃发送端缓冲的尾段，
     // 已落盘字节即断点真源：只要求是 0..=cut_at 的前缀，不做精确字节断言
     //（旧 TCP 语义下「已写全部落盘」的精确断言在这里不再成立）。
-    wait_terminal_matching(&mut rx.events, "leg1", |s| {
-        matches!(s, TerminalState::Failed { .. })
-    })
-    .await;
+    wait_terminal_matching(&mut rx.events, "leg1", |s| matches!(s, TerminalState::Failed { .. })).await;
 
     let part = b.dir.path().join("downloads").join(part_name("batch-drop", 0));
     let partial_len = std::fs::metadata(&part)
@@ -1039,10 +1009,7 @@ async fn receiver_process_restart_resumes_from_disk_truth() {
     assert_eq!(offsets, vec![0]);
     drop(conn);
 
-    wait_terminal_matching(&mut rx1, "leg1", |s| {
-        matches!(s, TerminalState::Failed { .. })
-    })
-    .await;
+    wait_terminal_matching(&mut rx1, "leg1", |s| matches!(s, TerminalState::Failed { .. })).await;
 
     // 「杀掉」进程：实例 #1 全部内存态与任务一并销毁
     let part = downloads_b.join(part_name("batch-restart", 0));
@@ -1084,10 +1051,7 @@ async fn receiver_process_restart_resumes_from_disk_truth() {
     .await
     .expect("leg2 send io");
     assert_eq!(state, TerminalState::Completed);
-    assert_eq!(
-        terminal_of(&wait_terminal(&mut rx2).await),
-        &TerminalState::Completed
-    );
+    assert_eq!(terminal_of(&wait_terminal(&mut rx2).await), &TerminalState::Completed);
 
     let downloaded = downloads_b.join("restart.bin");
     assert_eq!(std::fs::read(&downloaded).expect("read resumed"), content);
@@ -1127,10 +1091,7 @@ async fn multi_file_batch_retry_supplements_only_missing_files() {
     .await;
     assert_eq!(offsets, vec![0, 0], "fresh batch starts all files from zero");
     drop(conn);
-    wait_terminal_matching(&mut rx.events, "leg1", |s| {
-        matches!(s, TerminalState::Failed { .. })
-    })
-    .await;
+    wait_terminal_matching(&mut rx.events, "leg1", |s| matches!(s, TerminalState::Failed { .. })).await;
 
     let downloads = b.dir.path().join("downloads");
     // f0 已落位、f1 断点在半程（流重置可能丢弃尾段：取实际落盘前缀）
@@ -1188,7 +1149,10 @@ async fn multi_file_batch_retry_supplements_only_missing_files() {
     let baseline = size0 as u64 + f1_partial;
     let grand_total = (size0 + size1 + size2) as u64;
     let (first, max) = progress_bounds(&mut a_events).await;
-    assert!(first >= baseline, "completed files must not be re-streamed, first={first}");
+    assert!(
+        first >= baseline,
+        "completed files must not be re-streamed, first={first}"
+    );
     assert_eq!(max, grand_total, "batch progress must aggregate to grand total");
 }
 
@@ -1226,10 +1190,7 @@ async fn sender_cancel_then_retry_resumes_from_kept_part() {
     // tokio::spawn 的发送任务与测试的 await 形成互等。宿主生产路径始终有
     // 事件消费方（drive_send_session），此排空只为测试夹具还原该前提。
     let a_seen = wait_terminal(&mut a_events).await;
-    assert_eq!(
-        terminal_of(&a_seen),
-        &TerminalState::Cancelled { by_peer: false }
-    );
+    assert_eq!(terminal_of(&a_seen), &TerminalState::Cancelled { by_peer: false });
     assert_eq!(
         sender.await.expect("join").expect("send io"),
         TerminalState::Cancelled { by_peer: false }
@@ -1383,8 +1344,5 @@ async fn sender_pause_then_resume_completes_both_sides_with_full_content() {
     assert!(got_resumed, "receiver must observe Resumed event");
 
     let downloaded = b.dir.path().join("downloads").join("pause-resume.bin");
-    assert_eq!(
-        std::fs::read(&downloaded).expect("read paused-resumed file"),
-        content
-    );
+    assert_eq!(std::fs::read(&downloaded).expect("read paused-resumed file"), content);
 }

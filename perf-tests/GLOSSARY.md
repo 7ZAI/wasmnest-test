@@ -40,13 +40,40 @@ _Avoid_: 上限断言
 
 **加压探针**：
 档位不是预先列好、而是「压到某一档不可用为止」的容量探针；每档在独立子进程里
-装配与测量，判定顺序为 装配 → 激活 → 回执 → RSS → 响应延迟。
+装配与测量，判定顺序为 装配 → 激活 → 回执 → RSS → 空载响应 → 并发流畅。
 _Avoid_: 压力测试、负载测试
 
 **边界归因**：
 首个不可用档的实测原因（`assemble-failed` / `activation-failed` / `ping-failed` /
-`rss-ceiling` / `latency` / `probe-limit`），用来区分「跑不起来」与「跑得慢」。
+`rss-ceiling` / `latency` / `fanout-latency` / `probe-limit`），用来区分
+「跑不起来」与「跑得慢」。
 _Avoid_: 失败原因（太泛）
+
+**持续负载探针**：
+固定常驻档 + 连续波次连发的流畅度测量（S5）：吞吐、单命令长尾、最差波次与
+RSS 漂移，回答「这个规模下流畅运行吗」；与加压探针的瞬时口径互补。
+_Avoid_: 压力测试（加压探针专指 S4 的容量语义）
+
+**异步探针**：
+绕过 `PluginHost`、直用 wasmtime 引擎原语的机制测量（X 组）：调用形态开销、
+跨 Store 并行、异步导入挂起、epoch/fuel 抢占、同实例 guest 任务交错。
+_Avoid_: 异步基准（没有对应的生产链路；被测物是引擎机制）
+
+**worker 基准**：
+经生产 `PluginHost` 驱动 wasm-core worker 调度器的测量（W 组）：主插件调
+`host-worker.submit`，worker 在独立线程 + 独立 Store 中执行，终态经
+`events-worker` 回调。回答数据面（输入 / 输出 JSON 拷贝）与宿主吞吐（单插件
+4 / 全局 8 并发、持续负载）两个问题。
+_Avoid_: 线程池基准（worker 是一 job 一线程一 Store，不是池化模型）
+
+**数据面**：
+worker 与主插件之间按 WIT `string` 传输的 JSON 载荷，输入 / 输出各限 1 MiB；
+`e2e − run` 的差值即调度、实例化与终态投递的开销。
+
+**全局并发位**：
+宿主 worker 调度器的进程级并行上限（8）；单插件另有 per-plugin 上限（4），
+所以全局吞吐必须由至少两个 worker 声明属主同时压测才能测满。
+_Avoid_: 线程数（并发位是调度器配额，不等于 OS 线程数）
 
 **单应用增量**：
 顺序激活前后整进程 RSS 的差值（`R1.rss-delta.<app>`），回答真实应用每个吃多少

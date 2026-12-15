@@ -33,7 +33,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use wasmnest_wasm_core::permission::{PERMISSION_API_MAP, PERMISSION_VOCABULARY, VALID_PERMISSIONS};
+use wasmnest_wasm_core::permission::{
+    END_SPECIFIC_PERMISSIONS, PERMISSION_API_MAP, PERMISSION_VOCABULARY, VALID_PERMISSIONS,
+};
 
 #[path = "common/app_paths.rs"]
 mod app_paths;
@@ -215,12 +217,21 @@ fn every_permission_has_an_enforcement_point() {
     collect_rs(&repo_paths::lib_root().join("wasmnest-wasm-core/src"), &mut files);
     collect_rs(&root.join("wasmnest-desktop/src-tauri/src"), &mut files);
     collect_rs(&root.join("wasmnest-mobile/src-tauri/src"), &mut files);
+    // 移动 SDK 的端 API 映射：`ui:route` / `ui:back` / `system:open` 等端专属
+    // 词的宿主门禁入口在 SDK 的 PERMISSION_API_MAP（无核心 WIT API），扫描面
+    // 必须包含它，否则端专属词会被误判为「无人执行」。
+    collect_rs(
+        &repo_paths::mobile_root().join("packages/plugin-sdk-mobile/rust/src"),
+        &mut files,
+    );
     assert!(files.len() > 20, "宿主插件源码文件数异常，扫描未生效");
+
+    // 只跳过能力仓的词汇真源文件；端 SDK 的同名文件是**端映射面**，不跳过。
+    let core_permission = repo_paths::lib_root().join("wasmnest-wasm-core/src/permission.rs");
 
     let mut referenced: BTreeSet<String> = BTreeSet::new();
     for file in &files {
-        // 真源文件按名字引用权限串，不能算作门禁落点
-        if file.file_name().map(|n| n == "permission.rs").unwrap_or(false) {
+        if *file == core_permission {
             continue;
         }
         // 剥掉纯注释行（R-12）：注释/文档里出现权限词不算门禁落点——
@@ -297,8 +308,8 @@ fn production_manifests_declare_only_known_vocabulary() {
         candidates.sort();
         for manifest in candidates {
             let text = read(&manifest);
-            let value: serde_json::Value = serde_json::from_str(&text)
-                .unwrap_or_else(|e| panic!("{} 不是合法 JSON: {e}", manifest.display()));
+            let value: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or_else(|e| panic!("{} 不是合法 JSON: {e}", manifest.display()));
             // 非 plugin manifest（package.json / tsconfig.json）——按 id 筛除
             if value.get("id").is_none() {
                 continue;
@@ -327,7 +338,138 @@ fn production_manifests_declare_only_known_vocabulary() {
     );
 }
 
-// ==================== 校验锁确实挂在链上 ====================
+// ==================== 双端并集与退役词汇 ====================
+
+/// 解析 Rust 权限源码的 `pub const PERMISSION_X: &str = "value";` 定义。
+fn parse_permission_constants(text: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("pub const PERMISSION_") else {
+            continue;
+        };
+        let Some((name, value)) = rest.split_once(": &str = \"") else {
+            continue;
+        };
+        let Some(value) = value.strip_suffix("\";") else {
+            continue;
+        };
+        map.insert(name.to_string(), value.to_string());
+    }
+    map
+}
+
+/// 解析 `pub static VALID_PERMISSIONS: &[&str] = &[ ... ];` 的标识符列表。
+fn parse_valid_permissions() -> (BTreeMap<String, String>, BTreeSet<String>) {
+    let text = read(&repo_paths::mobile_root().join("packages/plugin-sdk-mobile/rust/src/permission.rs"));
+    let constants = parse_permission_constants(&text);
+    let body = text
+        .split("pub static VALID_PERMISSIONS: &[&str] = &[")
+        .nth(1)
+        .and_then(|rest| rest.split("];").next())
+        .expect("移动 SDK 缺 VALID_PERMISSIONS 列表");
+    let mut idents = BTreeSet::new();
+    for token in body.split(['(', ')', ',', '\n', ' ', '&']) {
+        let token = token.trim();
+        if let Some(ident) = token.strip_prefix("PERMISSION_") {
+            assert!(
+                constants.contains_key(ident),
+                "移动 SDK VALID_PERMISSIONS 含未定义常量 PERMISSION_{ident}"
+            );
+            idents.insert(ident.to_string());
+        }
+    }
+    (constants, idents)
+}
+
+/// 漂移锁⑥：双端权限词汇并集 == 能力仓真源（端差异以并集表达，不各自扩表）
+///
+/// 桌面 SDK + 移动 SDK 的任何一端都可以是子集（有意的端能力差异），但两者的
+/// 并集必须覆盖核心真源的全部词汇；端 SDK 自造真源外词汇即转红。
+#[test]
+fn dual_end_vocabulary_union_equals_core_source() {
+    let (constants, mobile_idents) = parse_valid_permissions();
+    let mobile: BTreeSet<String> = mobile_idents
+        .iter()
+        .map(|ident| {
+            constants
+                .get(ident)
+                .unwrap_or_else(|| panic!("移动 SDK 缺常量 PERMISSION_{ident}"))
+                .clone()
+        })
+        .collect();
+    assert!(mobile.len() >= 20, "移动 SDK 词表解析异常（{} 条）", mobile.len());
+
+    let core: BTreeSet<String> = VALID_PERMISSIONS.iter().map(|p| (*p).to_string()).collect();
+    let union: BTreeSet<String> = core.union(&mobile).cloned().collect();
+    assert_eq!(
+        union, core,
+        "双端并集与核心真源不一致：移动 SDK 含真源外词汇 {:?}",
+        mobile.difference(&core).collect::<Vec<_>>()
+    );
+
+    // 端专属词必须显式登记，并且都出现在核心词汇表中。
+    let mut end_specific = 0usize;
+    for (perm, end) in END_SPECIFIC_PERMISSIONS {
+        assert!(
+            VALID_PERMISSIONS.contains(perm),
+            "端专属词 {perm}（{end}）未进核心词汇表"
+        );
+        assert!(
+            mobile.contains(*perm),
+            "端专属词 {perm}（{end}）未出现在对应端 SDK 词表"
+        );
+        end_specific += 1;
+    }
+    assert!(end_specific >= 3, "端专属登记表异常（{end_specific} 条）");
+}
+
+/// 漂移锁⑦：`bus` 权限词汇已退役为 `broadcast`
+///
+/// 项目阶段无对外 ABI 义务，不保留别名；移动 SDK、应用仓 mobile 清单、
+/// 移动宿主示例清单里再次出现 `"bus"` 权限字面量即转红。
+#[test]
+fn retired_bus_permission_literal_is_gone() {
+    let mobile_sdk = read(&repo_paths::mobile_root().join("packages/plugin-sdk-mobile/rust/src/permission.rs"));
+    assert!(
+        !mobile_sdk.contains("PERMISSION_BUS"),
+        "移动 SDK 仍含 PERMISSION_BUS 常量"
+    );
+    assert!(
+        !mobile_sdk.contains(": &str = \"bus\""),
+        "移动 SDK 仍定义 bus 权限串"
+    );
+
+    let loader = read(&repo_paths::mobile_root().join("src-tauri/src/plugin/loader.rs"));
+    assert!(
+        !loader.contains("\"bus\""),
+        "移动宿主 loader 示例仍声明 bus 权限"
+    );
+
+    let apps = app_paths::apps_root();
+    let mut manifests = Vec::new();
+    for group in ["apps", "servers"] {
+        let dir = apps.join(group);
+        if !dir.is_dir() {
+            continue;
+        }
+        for entry in fs::read_dir(&dir).expect("应用仓分组目录可读") {
+            let plugin = entry.expect("目录条目可读").path().join("mobile/plugin.json");
+            if plugin.is_file() {
+                manifests.push(plugin);
+            }
+        }
+    }
+    assert!(manifests.len() >= 4, "移动清单扫描面异常（{} 份）", manifests.len());
+    for manifest in manifests {
+        let text = read(&manifest);
+        assert!(
+            !text.contains("\"bus\""),
+            "{} 仍声明退役权限 \"bus\"（应为 \"broadcast\"）",
+            manifest.display()
+        );
+    }
+}
 
 /// 漂移锁⑤：`wasmnest-plugin validate` 挂在插件构建链上
 ///

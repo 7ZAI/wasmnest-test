@@ -59,10 +59,8 @@ fn lifecycle_command_names_exist_in_both_ends() {
     let desktop = desktop_srcs();
     let mobile = mobile_commands_src();
     for name in SHARED_LIFECYCLE_COMMANDS {
-        let in_desktop = desktop.contains(&format!("pub async fn {name}("))
-            || desktop.contains(&format!("fn {name}("));
-        let in_mobile = mobile.contains(&format!("pub async fn {name}("))
-            || mobile.contains(&format!("fn {name}("));
+        let in_desktop = desktop.contains(&format!("pub async fn {name}(")) || desktop.contains(&format!("fn {name}("));
+        let in_mobile = mobile.contains(&format!("pub async fn {name}(")) || mobile.contains(&format!("fn {name}("));
         assert!(
             in_desktop && in_mobile,
             "命令臂 {name} 必须双端同名声明：桌面={in_desktop} 移动={in_mobile}——\

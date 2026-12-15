@@ -19,6 +19,11 @@
 //! | C-006 | 不存在的会话：input/stop 严格 `1002`；remove **幂等** `code=0` 且无副作用 | 反例 + 不对称 |
 //! | C-003 | `stop-session` → 轮询到终态 `stopped`（pty:exit 收尾） | 正例 |
 //! | C-004 | `remove-session` → 列表不再含该会话 | 正例 |
+//!
+//! **两进程版承接**（2026-11-29）：业务契约 C-001..C-007 由 `two_proc_session_http.rs`
+//! 以移动真实代理面驱动承接（C-005..C-007 对应 SH-001/005..007）；本文件原设想的
+//! 「移动插件 bedcode.* 命令驱动」受移动 host-http 无头 fail-closed 结构性边界 +
+//! spec §5.1 待裁决项约束，仍不可运行（口径见承接版头注）。
 
 mod common;
 
@@ -136,19 +141,13 @@ async fn session_http_surface_matches_real_desktop() {
             "bedcode.send-http-input",
             serde_json::json!({ "sessionId": ghost, "data": "x" }),
         ),
-        (
-            "bedcode.stop-session",
-            serde_json::json!({ "sessionId": ghost }),
-        ),
+        ("bedcode.stop-session", serde_json::json!({ "sessionId": ghost })),
     ] {
         let denied = world.invoke(cmd, args).await.expect("C-006 命令可调用");
         assert_eq!(denied["code"], 1002, "C-006 {cmd} 对不存在会话必须严格拒绝：{denied}");
     }
     let removed = world
-        .invoke(
-            "bedcode.remove-session",
-            serde_json::json!({ "sessionId": ghost }),
-        )
+        .invoke("bedcode.remove-session", serde_json::json!({ "sessionId": ghost }))
         .await
         .expect("C-006 remove 命令可调用");
     assert_eq!(removed["code"], 0, "C-006 移除不存在的会话必须幂等成功：{removed}");
@@ -164,10 +163,7 @@ async fn session_http_surface_matches_real_desktop() {
 
     // ==================== C-003 停止 → 终态 ====================
     let stopped = world
-        .invoke(
-            "bedcode.stop-session",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.stop-session", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("C-003 停止命令可调用");
     assert_eq!(stopped["code"], 0, "C-003 停止应被接受：{stopped}");
@@ -199,10 +195,7 @@ async fn session_http_surface_matches_real_desktop() {
 
     // ==================== C-004 移除 → 列表不再含 ====================
     let removed = world
-        .invoke(
-            "bedcode.remove-session",
-            serde_json::json!({ "sessionId": session_id }),
-        )
+        .invoke("bedcode.remove-session", serde_json::json!({ "sessionId": session_id }))
         .await
         .expect("C-004 移除命令可调用");
     assert_eq!(removed["code"], 0, "C-004 移除应成功：{removed}");

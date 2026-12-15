@@ -47,10 +47,7 @@ mod repo_paths;
 // ==================== 扫描面与白名单 ====================
 
 /// 双端宿主源码根（相对平台仓根；整树纳入扫描）
-const HOST_SRC_ROOTS: &[&str] = &[
-    "wasmnest-desktop/src-tauri/src",
-    "wasmnest-mobile/src-tauri/src",
-];
+const HOST_SRC_ROOTS: &[&str] = &["wasmnest-desktop/src-tauri/src", "wasmnest-mobile/src-tauri/src"];
 
 /// 扫描文件数下限（实测 484：能力仓 `wasmnest-lib/*/src` 312 + 桌面 53 + 移动 119；
 /// 下调留余量）
@@ -90,8 +87,7 @@ fn platform_root() -> PathBuf {
 }
 
 fn read_file(path: &Path) -> String {
-    std::fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("结构锁无法读取 {}：{e}", path.display()))
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("结构锁无法读取 {}：{e}", path.display()))
 }
 
 /// 纯注释行判定：行首去空白后以 `//` 开头（覆盖 `//` / `///` / `//!` 三种形态）
@@ -113,11 +109,7 @@ fn scan_source(rel: &str, src: &str, needles: &[&str]) -> Vec<(String, usize, St
         }
         for needle in needles {
             if line.contains(needle) {
-                hits.push((
-                    rel.to_string(),
-                    idx + 1,
-                    line.trim_end_matches('\r').to_string(),
-                ));
+                hits.push((rel.to_string(), idx + 1, line.trim_end_matches('\r').to_string()));
             }
         }
     }
@@ -151,8 +143,7 @@ fn abs_path(rel: &str) -> PathBuf {
 /// `require_src_segment`：能力仓只收**位于 `src` 目录内**的文件（crate 源码面），
 /// 双端宿主 `src-tauri/src` 整树收。`target/` 构建产物一律跳过；锁自身文件跳过。
 fn walk(dir: &Path, repo_root: &Path, require_src_segment: bool, out: &mut Vec<String>) {
-    let entries =
-        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("结构锁无法枚举 {}：{e}", dir.display()));
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("结构锁无法枚举 {}：{e}", dir.display()));
     for entry in entries {
         let entry = entry.unwrap_or_else(|e| panic!("结构锁 read_dir 条目错误：{e}"));
         let path = entry.path();
@@ -187,10 +178,7 @@ fn collect_rs_files() -> Vec<String> {
     let lib = repo_paths::lib_root();
     let mut lib_files = Vec::new();
     walk(&lib, &lib, true, &mut lib_files);
-    let mut out: Vec<String> = lib_files
-        .into_iter()
-        .map(|rel| format!("wasmnest-lib/{rel}"))
-        .collect();
+    let mut out: Vec<String> = lib_files.into_iter().map(|rel| format!("wasmnest-lib/{rel}")).collect();
     for rel in HOST_SRC_ROOTS {
         walk(&platform.join(rel), &platform, false, &mut out);
     }
@@ -234,8 +222,7 @@ fn browse_and_stop_browse_are_only_called_by_the_type_hub() {
 
     let hits = scan_files(&files, BROWSE_NEEDLES);
     assert!(
-        hits.iter()
-            .any(|(f, _, _)| BROWSE_ALLOWLIST.contains(&f.as_str())),
+        hits.iter().any(|(f, _, _)| BROWSE_ALLOWLIST.contains(&f.as_str())),
         "白名单悬空：{} 里没有任何 `.browse(` / `.stop_browse(` 命中——白名单条目应删除或\
          本锁扫描面写错",
         BROWSE_ALLOWLIST.join(", ")
@@ -265,8 +252,7 @@ fn service_daemon_is_only_created_in_the_shared_engine() {
 
     let hits = scan_files(&files, &[DAEMON_NEW_NEEDLE]);
     assert!(
-        hits.iter()
-            .any(|(f, _, _)| DAEMON_NEW_ALLOWLIST.contains(&f.as_str())),
+        hits.iter().any(|(f, _, _)| DAEMON_NEW_ALLOWLIST.contains(&f.as_str())),
         "白名单悬空：{} 里没有 `ServiceDaemon::new`——白名单条目应删除或本锁扫描面写错",
         DAEMON_NEW_ALLOWLIST.join(", ")
     );

@@ -13,9 +13,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tauri::ipc::{Channel, InvokeResponseBody};
 use wasmnest_mobile_lib::router::MobileEvent;
 use wasmnest_mobile_lib::state::{clear_global_token, get_connection_manager, set_global_token};
-use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// 单次测试的等待预算（CI 慢机放宽：spec §4 预算 5s，此处 15s）
 pub const WAIT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -32,6 +32,22 @@ pub async fn set_target(port: u16) {
 /// [`set_target`] 的显式主机版（链路加密等需要**非环回**对端的用例：
 /// 桌面端加密过滤器豁免环回对端，见测试内说明）
 pub async fn set_target_at(address: &str, port: u16) {
+    // 桌面双端口形态：生产前端 `httpProbe` 先探测 `/api/health`，把 `wsPort`
+    // 按 `(host, http_port)` 缓存；`set_target` / 事件 WS 再按同一键取回。
+    // rig 若跳过这一步，环回目标会回退到 HTTP 端口（WS 面已独立 → 连错）。
+    if let Ok(resp) = reqwest::Client::new()
+        .get(format!("http://{address}:{port}/api/health"))
+        .send()
+        .await
+    {
+        if let Ok(health) = resp.json::<serde_json::Value>().await {
+            if let Some(ws_port) = health.get("wsPort").and_then(serde_json::Value::as_u64) {
+                if let Ok(ws_port) = u16::try_from(ws_port) {
+                    wasmnest_mobile_lib::state::set_desktop_ws_port(address, port, ws_port);
+                }
+            }
+        }
+    }
     get_connection_manager()
         .set_target(address.to_string(), port, Some("cross-end-desktop".to_string()))
         .await;
