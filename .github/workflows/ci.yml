@@ -137,8 +137,6 @@ jobs:
             ../wasmnest/scripts/compose-wit.mjs \
             ../wasmnest-lib/wasmnest-contract \
             ../wasmnest-lib/wasmnest-wasm-core \
-            ../wasmnest-lib/wasmnest-server-base \
-            ../wasmnest-lib/wasmnest-server-core \
             ../wasmnest-lib/wasmnest-server-http \
             ../wasmnest-lib/wasmnest-server-websocket \
             ../wasmnest-lib/wasmnest-server-peer-net \
