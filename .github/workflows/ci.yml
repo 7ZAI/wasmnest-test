@@ -287,12 +287,12 @@ jobs:
           pnpm --dir ../wasmnest/wasmnest-mobile/packages/plugin-sdk-mobile install --frozen-lockfile
           pnpm --dir ../wasmnest/wasmnest-mobile/packages/plugin-sdk-mobile run build
 
-      # 应用仓按「已发布 SDK」声明依赖（npm 版本号 0.0.1 / crates.io
-      # wasmnest-plugin-api），但 SDK 尚未发布——fresh 检出必须先切回本地平台源码。
-      # 这是应用仓**官方机制**（scripts/link-platform-sdk.mjs）：写入各 app 的
+      # 应用仓 dev 线的 npm SDK 依赖可能写已发布精确版本（如 0.0.2），pnpm-lock.yaml
+      # 也按该版本锁定；跨端全量要测平台仓 dev 源码，必须先切回本地平台源码。
+      # 这是应用仓**官方机制**（scripts/link-platform-sdk.mjs）：写入各工程的
       # file: 依赖与根 .cargo/config.toml 的 [patch] 块（agent-hub 的 crates.io
       # SDK 依赖正是靠这个 patch 解析），全部只落 runner 工作区、不入库。
-      # --no-install：安装统一收敛到下一步的逐工程循环；SDK 发布后本步骤可移除。
+      # --no-install：安装统一收敛到下面根 + 逐工程步骤。
       - name: 应用仓 SDK 依赖切到本地平台源码（官方 link 脚本）
         run: |
           set -euo pipefail
@@ -306,12 +306,14 @@ jobs:
       # 逐 app install 不会把根依赖带进 node_modules）。plugins:build 里 vite 解析根
       # 脚本时缺包会直接红（ERR_MODULE_NOT_FOUND）。口径同应用仓 ci.yml「安装应用仓
       # 根依赖」：先装根，再逐 app 装。
+      # link 已把 manifest 的 SDK specifier 改成 file:，与仓内 lockfile 记录的发布
+      # 版本失配是 link 的预期工作区状态（不入库），故用 --no-frozen-lockfile 让
+      # pnpm 按 link 后的依赖图在 runner 内重算 lock（应用仓自身 CI 仍守 frozen）。
       - name: 安装应用仓根依赖
-        run: pnpm --dir ../wasmnest-apps install --frozen-lockfile
+        run: pnpm --dir ../wasmnest-apps install --no-frozen-lockfile
 
-      # 每个应用工程是独立 workspace，逐一安装（口径同平台仓 test.yml / 应用仓 ci.yml）。
-      # link 后各 manifest 的 file: 指回同场路径，与仓内 lockfile 记录的 specifier
-      # 一致（lockfile 在 SDK 发布前仍按 file: 解析），--frozen-lockfile 可用。
+      # 每个应用工程是独立 workspace，逐一安装（口径同平台仓 test.yml / 应用仓 ci.yml）；
+      # 同上：link 后 specifier 已切到 file:，不能再用 --frozen-lockfile。
       - name: 安装应用工程依赖（desktop + mobile）
         run: |
           set -euo pipefail
@@ -322,7 +324,7 @@ jobs:
                      ../wasmnest-apps/servers/*/mobile/package.json; do
             dir="$(dirname "$pkg")"
             echo "::group::pnpm install $dir"
-            (cd "$dir" && pnpm install --frozen-lockfile)
+            (cd "$dir" && pnpm install --no-frozen-lockfile)
             echo "::endgroup::"
           done
 
