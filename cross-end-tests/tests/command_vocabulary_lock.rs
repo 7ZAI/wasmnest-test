@@ -40,11 +40,13 @@ fn desktop_lifecycle_src() -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("读桌面 lifecycle.rs 失败: {e}"))
 }
 
-/// 桌面命令面 = 编排层（lifecycle.rs，六臂） + wasm-core api_bridge（preauth/activate/deactivate 等既有臂）
+/// 桌面命令面 = 编排层（lifecycle.rs，六臂） + 插件 api_bridge（preauth/activate/deactivate 等既有臂）
+///
+/// api_bridge 随能力仓归并迁回桌面宿主：`wasmnest-desktop/src-tauri/src/plugin/api_bridge.rs`
 fn desktop_srcs() -> String {
     let mut s = desktop_lifecycle_src();
-    let bridge = repo_paths::lib_root().join("wasmnest-wasm-core/src/manager/host/api_bridge.rs");
-    s.push_str("\n");
+    let bridge = repo_root().join("wasmnest-desktop/src-tauri/src/plugin/api_bridge.rs");
+    s.push('\n');
     s.push_str(&std::fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("读 api_bridge.rs 失败: {e}")));
     s
 }
