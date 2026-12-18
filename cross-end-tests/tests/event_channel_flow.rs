@@ -2,10 +2,10 @@
 //!
 //! 覆盖的盲区：**事件帧的真实往返**。移动端既有测试直接喂 `PluginEventRouter`
 //! （帧是本仓按文档手写的），桌面端既有测试只验插件自己广播出去的帧壳——
-//! 「桌面真实插件的广播 → 宿主 WS 端点 → 移动端真实 WS 客户端 → 事件路由 →
-//! `MobileEvent`」这条真实链路从未被两端同时跑过。生产上，移动端会话列表、
+//! 「桌面真实插件的广播 → 宿主 WS 端点 → 移动端真实 WS 客户端 → 事件帧路由 →
+//! `PluginEventFrame`」这条真实链路从未被两端同时跑过。生产上，移动端会话列表、
 //! 任务队列、任务历史的实时更新**全靠这条通道**；它静默失效时 UI 不会报错，
-//! 只会「一直少一次刷新」。
+//! 只会「一直少一次刷新」。宿主对事件载荷零解析，断言直接消费透传的原始 JSON。
 //!
 //! 驱动侧的口径：会话生命周期经**移动端真实插件**（`bedcode.*` 命令 → HTTP 下令，
 //! 与生产同一条路）；任务/模式/定时域经**桌面命令面 `plugin_command`**
@@ -47,7 +47,6 @@ use std::time::Duration;
 use wasmnest_mobile_lib::auth::http::{AuthHttpClient, DeviceAuthContext};
 use wasmnest_mobile_lib::connection::event_ws::run_supervisor;
 use wasmnest_mobile_lib::connection::WsClientEvent;
-use wasmnest_mobile_lib::router::MobileEvent;
 use wasmnest_mobile_lib::state::{get_auth_manager, get_connection_manager};
 use wasmnest_mobile_lib::system::constants::connection::is_auth_fatal_close_code;
 
@@ -143,7 +142,7 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
     // ==================== E-004 反例：伪造 JWT 的事件通道被闸门挡住 ====================
     // 放在真实认证之前跑：此刻还没有任何合法连接，桌面端广播的事件帧若有落地，
     // 只可能来自这条没过闸门的连接。
-    let events = mobile_ctx::MobileEventRecorder::attach();
+    let events = mobile_ctx::PluginEventRecorder::attach();
     mobile_ctx::remember_token("forged.jwt.token");
     let forged = get_connection_manager()
         .establish_event_ws(None)
@@ -177,11 +176,14 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
         serde_json::json!({ "session_id": ghost_session, "prompt": "E-004 probe" }),
     )
     .await;
-    mobile_ctx::assert_no_mobile_event(
+    mobile_ctx::assert_no_plugin_event(
         &events,
         "E-004 未过认证的连接一帧事件都不许落地",
         Duration::from_millis(800),
-        |e| matches!(e, MobileEvent::SyncTaskQueueChanged { session_id, .. } if session_id == ghost_session),
+        |e| {
+            e.event == "task:queue-changed"
+                && e.payload.get("session_id").and_then(|v| v.as_str()) == Some(ghost_session)
+        },
     )
     .await;
     forged.disconnect().await;
@@ -236,69 +238,62 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
     // ==================== E-001a 会话创建事件 ====================
     let session_id = start_session(&base, &token, &config_id, "E-001a").await;
     let created = events
-        .wait_for("E-001a session:created", |e| {
-            matches!(e, MobileEvent::SyncSessionCreated { .. })
-        })
+        .wait_for("E-001a session:created", |e| e.event == "session:created")
         .await;
-    match created {
-        MobileEvent::SyncSessionCreated { session, source_device } => {
-            assert_eq!(
-                session.id, session_id,
-                "E-001a 事件里的会话 id 必须与 HTTP 建出的那个一致（防张冠李戴的恒真断言）"
-            );
-            assert_eq!(session.status, "running", "E-001a 新建会话事件状态应为 running");
-            assert_eq!(
-                session.config_id.as_deref(),
-                Some(config_id.as_str()),
-                "E-001a 事件载荷须自带 config_id（载荷自足：消费方不必回查真源）"
-            );
-            assert_eq!(
-                source_device, DEVICE_NAME,
-                "E-001a source_device 应取 JWT claims 的 deviceName（配对时申报的设备名），\
-                 说明身份链真的跨过了 WS 面"
-            );
-        }
-        other => panic!("E-001a 应为 SyncSessionCreated，got {other:?}"),
-    }
+    let session = &created.payload["session"];
+    assert_eq!(
+        session.get("id").and_then(|v| v.as_str()),
+        Some(session_id.as_str()),
+        "E-001a 事件里的会话 id 必须与 HTTP 建出的那个一致（防张冠李戴的恒真断言）"
+    );
+    assert_eq!(
+        session.get("status").and_then(|v| v.as_str()),
+        Some("running"),
+        "E-001a 新建会话事件状态应为 running"
+    );
+    assert_eq!(
+        session.get("config_id").and_then(|v| v.as_str()),
+        Some(config_id.as_str()),
+        "E-001a 事件载荷须自带 config_id（载荷自足：消费方不必回查真源）"
+    );
+    assert_eq!(
+        created.payload.get("source_device").and_then(|v| v.as_str()),
+        Some(DEVICE_NAME),
+        "E-001a source_device 应取 JWT claims 的 deviceName（配对时申报的设备名），\
+         说明身份链真的跨过了 WS 面"
+    );
 
     // ==================== E-001b 会话停止事件 ====================
     stop_session(&base, &token, &session_id, "E-001b").await;
     let stopped = events
-        .wait_for("E-001b session:stopped", |e| {
-            matches!(e, MobileEvent::SyncSessionStopped { .. })
-        })
+        .wait_for("E-001b session:stopped", |e| e.event == "session:stopped")
         .await;
-    match stopped {
-        MobileEvent::SyncSessionStopped {
-            session_id: sid,
-            session_name,
-        } => {
-            assert_eq!(sid, session_id, "E-001b 停止事件的会话 id 必须一致");
-            assert_eq!(
-                session_name, CONFIG_NAME,
-                "E-001b 停止事件须带退出前的名字快照（载荷自足，消费方无需回查）"
-            );
-        }
-        other => panic!("E-001b 应为 SyncSessionStopped，got {other:?}"),
-    }
+    assert_eq!(
+        stopped.payload.get("session_id").and_then(|v| v.as_str()),
+        Some(session_id.as_str()),
+        "E-001b 停止事件的会话 id 必须一致"
+    );
+    assert_eq!(
+        stopped.payload.get("session_name").and_then(|v| v.as_str()),
+        Some(CONFIG_NAME),
+        "E-001b 停止事件须带退出前的名字快照（载荷自足，消费方无需回查）"
+    );
 
     // ==================== E-001c 会话移除事件 ====================
     remove_session(&base, &token, &session_id, "E-001c").await;
     let removed = events
-        .wait_for("E-001c session:removed", |e| {
-            matches!(e, MobileEvent::SyncSessionRemoved { .. })
-        })
+        .wait_for("E-001c session:removed", |e| e.event == "session:removed")
         .await;
-    match removed {
-        MobileEvent::SyncSessionRemoved {
-            session_id: sid,
-            session_name,
-        } => {
-            assert_eq!(sid, session_id, "E-001c 移除事件的会话 id 必须一致");
-            assert_eq!(session_name, CONFIG_NAME, "E-001c 移除事件须带会话名");
-        }
-        other => panic!("E-001c 应为 SyncSessionRemoved，got {other:?}"),
-    }
+    assert_eq!(
+        removed.payload.get("session_id").and_then(|v| v.as_str()),
+        Some(session_id.as_str()),
+        "E-001c 移除事件的会话 id 必须一致"
+    );
+    assert_eq!(
+        removed.payload.get("session_name").and_then(|v| v.as_str()),
+        Some(CONFIG_NAME),
+        "E-001c 移除事件须带会话名"
+    );
 
     // ==================== E-002 任务域 / 模式域 / 定时域事件 ====================
     // 任务事件需要一个在跑的会话承载（调度下发要求会话仍在登记域内）
@@ -311,23 +306,18 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
     )
     .await;
     let mode = events
-        .wait_for("E-002a session:mode-changed", |e| {
-            matches!(e, MobileEvent::SyncSessionModeChanged { .. })
-        })
+        .wait_for("E-002a session:mode-changed", |e| e.event == "session:mode-changed")
         .await;
-    match mode {
-        MobileEvent::SyncSessionModeChanged {
-            session_id: sid,
-            auto_approve,
-        } => {
-            assert_eq!(sid, task_session, "E-002a 模式事件的会话 id 必须一致");
-            assert!(
-                auto_approve,
-                "E-002a auto_approve 应为 true（桌面侧写入 auto_answer=true，wire 键名映射在此被钉住）"
-            );
-        }
-        other => panic!("E-002a 应为 SyncSessionModeChanged，got {other:?}"),
-    }
+    assert_eq!(
+        mode.payload.get("session_id").and_then(|v| v.as_str()),
+        Some(task_session.as_str()),
+        "E-002a 模式事件的会话 id 必须一致"
+    );
+    assert_eq!(
+        mode.payload.get("auto_approve").and_then(|v| v.as_bool()),
+        Some(true),
+        "E-002a auto_approve 应为 true（桌面侧写入 auto_answer=true，wire 键名映射在此被钉住）"
+    );
 
     // ---- E-002b task:queue-changed（入队一帧） ----
     plugin_command(
@@ -336,22 +326,20 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
     )
     .await;
     let queued = events
-        .wait_for(
-            "E-002b task:queue-changed(add)",
-            |e| matches!(e, MobileEvent::SyncTaskQueueChanged { action, .. } if action == "add"),
-        )
+        .wait_for("E-002b task:queue-changed(add)", |e| {
+            e.event == "task:queue-changed" && e.payload.get("action").and_then(|v| v.as_str()) == Some("add")
+        })
         .await;
-    match queued {
-        MobileEvent::SyncTaskQueueChanged {
-            session_id: sid,
-            queue_count,
-            ..
-        } => {
-            assert_eq!(sid, task_session, "E-002b 队列事件的会话 id 必须一致");
-            assert_eq!(queue_count, 1, "E-002b 入队一帧后待执行数应为 1（数字段不是字符串）");
-        }
-        other => panic!("E-002b 应为 SyncTaskQueueChanged，got {other:?}"),
-    }
+    assert_eq!(
+        queued.payload.get("session_id").and_then(|v| v.as_str()),
+        Some(task_session.as_str()),
+        "E-002b 队列事件的会话 id 必须一致"
+    );
+    assert_eq!(
+        queued.payload.get("queue_count").and_then(|v| v.as_i64()),
+        Some(1),
+        "E-002b 入队一帧后待执行数应为 1（数字段不是字符串）"
+    );
 
     // ---- E-002c task:status-changed（开自动执行 → 调度下发 → in_progress） ----
     plugin_command(
@@ -361,28 +349,24 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
     .await;
     let status = events
         .wait_for("E-002c task:status-changed(in_progress)", |e| {
-            matches!(e, MobileEvent::SyncTaskStatusChanged { .. })
+            e.event == "task:status-changed"
         })
         .await;
-    match status {
-        MobileEvent::SyncTaskStatusChanged {
-            session_id: sid,
-            task_status,
-            task_reason,
-            ..
-        } => {
-            assert_eq!(sid, task_session, "E-002c 任务状态事件的会话 id 必须一致");
-            assert_eq!(
-                task_status, "in_progress",
-                "E-002c 开启自动执行后队列任务应被下发，状态为 in_progress"
-            );
-            assert!(
-                task_reason.as_deref().is_some_and(|r| !r.is_empty()),
-                "E-002c 下发应带 reason（载荷自足：移动端据此解释为什么任务跑起来了），got {task_reason:?}"
-            );
-        }
-        other => panic!("E-002c 应为 SyncTaskStatusChanged，got {other:?}"),
-    }
+    assert_eq!(
+        status.payload.get("session_id").and_then(|v| v.as_str()),
+        Some(task_session.as_str()),
+        "E-002c 任务状态事件的会话 id 必须一致"
+    );
+    assert_eq!(
+        status.payload.get("task_status").and_then(|v| v.as_str()),
+        Some("in_progress"),
+        "E-002c 开启自动执行后队列任务应被下发，状态为 in_progress"
+    );
+    let task_reason = status.payload.get("task_reason").and_then(|v| v.as_str());
+    assert!(
+        task_reason.is_some_and(|r| !r.is_empty()),
+        "E-002c 下发应带 reason（载荷自足：移动端据此解释为什么任务跑起来了），got {task_reason:?}"
+    );
 
     // ---- E-002d task:scheduled-changed（定时任务建档） ----
     let scheduled = plugin_command(
@@ -398,21 +382,27 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
     .await;
     let scheduled_event = events
         .wait_for("E-002d task:scheduled-changed(create)", |e| {
-            matches!(e, MobileEvent::SyncTaskScheduledChanged { .. })
+            e.event == "task:scheduled-changed"
         })
         .await;
-    match scheduled_event {
-        MobileEvent::SyncTaskScheduledChanged { job_id, status, action } => {
-            assert_eq!(
-                job_id,
-                scheduled["job_id"].as_str().unwrap_or_default(),
-                "E-002d 事件里的 job_id 必须与命令回执逐字一致（事件与真源同一条写入）"
-            );
-            assert_eq!(status, "pending", "E-002d 新建定时任务状态应为 pending");
-            assert_eq!(action, "create", "E-002d 触发动作应为 create");
-        }
-        other => panic!("E-002d 应为 SyncTaskScheduledChanged，got {other:?}"),
-    }
+    let scheduled_job_id = scheduled["job_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("E-002d 命令回执缺 job_id：{scheduled}"));
+    assert_eq!(
+        scheduled_event.payload.get("job_id").and_then(|v| v.as_str()),
+        Some(scheduled_job_id),
+        "E-002d 事件里的 job_id 必须与命令回执逐字一致（事件与真源同一条写入）"
+    );
+    assert_eq!(
+        scheduled_event.payload.get("status").and_then(|v| v.as_str()),
+        Some("pending"),
+        "E-002d 新建定时任务状态应为 pending"
+    );
+    assert_eq!(
+        scheduled_event.payload.get("action").and_then(|v| v.as_str()),
+        Some("create"),
+        "E-002d 触发动作应为 create"
+    );
 
     // ==================== E-003a 意外断链：监督任务自愈重建 ====================
     let before_outage = desktop_ctx::wait_plugin_ws_endpoint_authenticated(
@@ -451,10 +441,13 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
         }),
     )
     .await;
+    let healed_job_id = job_after_heal["job_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("E-003a 命令回执缺 job_id：{job_after_heal}"));
     events
         .wait_for("E-003a 自愈后新事件重新可达", |e| {
-            matches!(e, MobileEvent::SyncTaskScheduledChanged { job_id, .. }
-                if Some(job_id.as_str()) == job_after_heal["job_id"].as_str())
+            e.event == "task:scheduled-changed"
+                && e.payload.get("job_id").and_then(|v| v.as_str()) == Some(healed_job_id)
         })
         .await;
 
@@ -478,11 +471,14 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
 
     // 断链期间驱动一次真实的、会广播的状态迁移（停会话 → session:stopped）
     stop_session(&base, &token, &task_session, "E-003b 断链期间停会话").await;
-    mobile_ctx::assert_no_mobile_event(
+    mobile_ctx::assert_no_plugin_event(
         &events,
         "E-003b 断链期间的事件不得落地",
         Duration::from_millis(800),
-        |e| matches!(e, MobileEvent::SyncSessionStopped { session_id, .. } if session_id == &task_session),
+        |e| {
+            e.event == "session:stopped"
+                && e.payload.get("session_id").and_then(|v| v.as_str()) == Some(task_session.as_str())
+        },
     )
     .await;
 
@@ -510,11 +506,14 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
     .await;
 
     // 契约核心：重建后**不重放**断链期间漏掉的事件（事件不重放，缺口靠 HTTP 对账）
-    mobile_ctx::assert_no_mobile_event(
+    mobile_ctx::assert_no_plugin_event(
         &events,
         "E-003b 重建后不得补发（重放）断链期间的事件",
         Duration::from_millis(800),
-        |e| matches!(e, MobileEvent::SyncSessionStopped { session_id, .. } if session_id == &task_session),
+        |e| {
+            e.event == "session:stopped"
+                && e.payload.get("session_id").and_then(|v| v.as_str()) == Some(task_session.as_str())
+        },
     )
     .await;
 
@@ -551,10 +550,13 @@ async fn plugin_events_reach_mobile_over_real_event_channel() {
         }),
     )
     .await;
+    let rebuilt_job_id = job_after_rebuild["job_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("E-003b 命令回执缺 job_id：{job_after_rebuild}"));
     events
         .wait_for("E-003b 重建后新事件重新可达", |e| {
-            matches!(e, MobileEvent::SyncTaskScheduledChanged { job_id, .. }
-                if Some(job_id.as_str()) == job_after_rebuild["job_id"].as_str())
+            e.event == "task:scheduled-changed"
+                && e.payload.get("job_id").and_then(|v| v.as_str()) == Some(rebuilt_job_id)
         })
         .await;
 

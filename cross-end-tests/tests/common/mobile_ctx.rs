@@ -5,7 +5,8 @@
 //! 记录替身承接**已经真实发生**的数据：
 //! - [`EventRecorder`] 承接 `TerminalEventSink`（链路状态流转的事实记录）；
 //! - [`OutputRecorder`] 承接页面级 `Channel<InvokeResponseBody>`（PTY 真实
-//!   输出字节的落点）。
+//!   输出字节的落点）；
+//! - [`PluginEventRecorder`] 承接插件事件帧广播（零解析透传的事实记录）。
 //!
 //! 替身不参与任何协议应答：桌面端返回的每一帧都由移动端真实客户端解析，
 //! 替身只被「读」用于断言。
@@ -14,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::ipc::{Channel, InvokeResponseBody};
-use wasmnest_mobile_lib::router::MobileEvent;
+use wasmnest_mobile_lib::handler::PluginEventFrame;
 use wasmnest_mobile_lib::state::{clear_global_token, get_connection_manager, set_global_token};
 
 /// 单次测试的等待预算（CI 慢机放宽：spec §4 预算 5s，此处 15s）
@@ -181,24 +182,24 @@ pub fn output_channel(recorder: Arc<OutputRecorder>) -> Channel<InvokeResponseBo
     })
 }
 
-/// 移动端业务事件记录器（`ConnectionManager` 的 `MobileEvent` 广播落点）
+/// 移动端插件事件帧记录器（`ConnectionManager` 的 `PluginEventFrame` 广播落点）
 ///
-/// 生产形态是 `router::event::start_event_forwarding` 把 `MobileEvent` 转成 Tauri
-/// 事件推给页面 WebView；无头环境没有 WebView，这里只记录**已真实发生**的
-/// `MobileEvent`（每一帧都由桌面真实插件广播、经移动端真实 WS 客户端与事件路由
-/// 解析后才落进来），不伪造任何协议应答。
+/// 生产形态是 `router::event::start_event_forwarding` 把原始插件事件帧经
+/// `ws_plugin_event` 透传给页面 WebView；无头环境没有 WebView，这里只记录
+/// **已真实发生**的 `PluginEventFrame`（每一帧都由桌面真实插件广播、经移动端
+/// 真实 WS 客户端与帧路由零解析透传后才落进来），不伪造任何协议应答。
 #[derive(Default)]
-pub struct MobileEventRecorder {
-    events: Mutex<Vec<MobileEvent>>,
+pub struct PluginEventRecorder {
+    events: Mutex<Vec<PluginEventFrame>>,
 }
 
-impl MobileEventRecorder {
-    /// 订阅 `ConnectionManager` 事件总线并持续落盘
+impl PluginEventRecorder {
+    /// 订阅 `ConnectionManager` 插件事件帧总线并持续落盘
     ///
     /// 必须在触发任何业务动作**之前**挂上（广播只投递给当时的订阅者）。
     pub fn attach() -> Arc<Self> {
         let recorder = Arc::new(Self::default());
-        let mut rx = get_connection_manager().subscribe();
+        let mut rx = get_connection_manager().subscribe_plugin_events();
         let sink = recorder.clone();
         tokio::spawn(async move {
             loop {
@@ -206,7 +207,7 @@ impl MobileEventRecorder {
                     Ok(event) => sink.events.lock().unwrap_or_else(|p| p.into_inner()).push(event),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                         // 丢帧必须留痕：否则断言可能把「记录器没收到」误读成「对端没广播」
-                        tracing::warn!("cross-end: MobileEvent 广播滞后 {n} 帧（记录器丢帧）");
+                        tracing::warn!("cross-end: PluginEventFrame 广播滞后 {n} 帧（记录器丢帧）");
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
@@ -215,20 +216,20 @@ impl MobileEventRecorder {
         recorder
     }
 
-    /// 已落盘的事件快照（按到达序）
-    pub fn snapshot(&self) -> Vec<MobileEvent> {
+    /// 已落盘的事件帧快照（按到达序）
+    pub fn snapshot(&self) -> Vec<PluginEventFrame> {
         self.events.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// 快照中满足谓词的条数（用于「一条都不许有」的反例断言）
-    pub fn count(&self, mut pred: impl FnMut(&MobileEvent) -> bool) -> usize {
+    pub fn count(&self, mut pred: impl FnMut(&PluginEventFrame) -> bool) -> usize {
         self.snapshot().iter().filter(|e| pred(e)).count()
     }
 
-    /// 轮询等待第一条满足谓词的 `MobileEvent`（超时 panic 并打印现场）
+    /// 轮询等待第一条满足谓词的 `PluginEventFrame`（超时 panic 并打印现场）
     ///
     /// 事件是异步广播：断言必须轮询等，不得用定值 sleep 赌时序。
-    pub async fn wait_for(&self, what: &str, mut pred: impl FnMut(&MobileEvent) -> bool) -> MobileEvent {
+    pub async fn wait_for(&self, what: &str, mut pred: impl FnMut(&PluginEventFrame) -> bool) -> PluginEventFrame {
         let deadline = Instant::now() + WAIT_TIMEOUT;
         loop {
             let snapshot = self.snapshot();
@@ -243,13 +244,13 @@ impl MobileEventRecorder {
     }
 }
 
-/// 在给定预算内断言「一条满足谓词的事件都**没有**出现」（反例：断连期间不重放、
+/// 在给定预算内断言「一条满足谓词的事件帧都**没有**出现」（反例：断连期间不重放、
 /// 认证未过时不路由）。返回是否真的保持静默，供调用方在失败时补充上下文。
-pub async fn assert_no_mobile_event(
-    recorder: &Arc<MobileEventRecorder>,
+pub async fn assert_no_plugin_event(
+    recorder: &Arc<PluginEventRecorder>,
     what: &str,
     budget: Duration,
-    mut pred: impl FnMut(&MobileEvent) -> bool,
+    mut pred: impl FnMut(&PluginEventFrame) -> bool,
 ) {
     let deadline = Instant::now() + budget;
     loop {
